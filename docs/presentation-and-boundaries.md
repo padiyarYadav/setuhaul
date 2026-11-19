@@ -21,10 +21,16 @@ State the objective in plain words (less waiting, fewer missed appointments, few
 a late truck and a truck already unloading (fixed task) in one facility, compared with a simple rule.
 
 ## Deployment (REQUIRED by Yadi; the brief itself does not ask for it)
-Default: ONE container (FastAPI API + Streamlit or simple HTML screen) on a simple platform with a persistent volume and
-auto-deploy on merge to main (Render, Fly.io or Railway are candidates; check current free limits and pick one). Secrets as platform
-env vars, never in the repo. HTTPS comes from the platform. Switch to AWS Agent Core (class method: Cognito, IAM, Boto3, JWT, CloudWatch)
-only if Yadi asks; it adds IAM and service-quota risk with one day left.
+DECIDED by Yadi, 2026-11-20: deploy on AWS only, Amazon Bedrock (models) + AWS AgentCore (hosting; class method: Cognito, IAM, Boto3,
+JWT, CloudWatch). To be done LATER, after the agent works locally. The earlier simple-platform default (Render, Fly.io, Railway) is dropped.
+Already built: container skeleton (Dockerfile, /health, hashed lock file, self-seeding SQLite volume); the image has not been built or run yet.
+OPEN DESIGN RISK to settle BEFORE deploying: SQLite is one local file with one writer, and AgentCore sessions are, as far as we know, isolated
+microVMs with no shared disk (VERIFY in current AWS docs). Two drivers racing for one slot must hit ONE database, so either
+(a) keep a capacity service with the SQLite file on a single EC2 + EBS host and call it as a tool from the AgentCore agent (HTTP/Gateway), or
+(b) move capacity to a shared managed database (Aurora/RDS Postgres with SELECT ... FOR UPDATE, or DynamoDB conditional writes) and re-run the
+same integrity proof (tests/test_integrity.py) against it. Keep all SQL in db.py/scheduler.py/capacity.py behind one interface so this is a swap.
+Also verify at that time: the AgentCore Runtime container contract (ARM64 image, port, invocation and ping endpoints), Bedrock model access and quota.
+Secrets via AWS (Secrets Manager or env), never in the repo. Needs `aws login` credentials and a billing alarm first.
 SQLite caveat: a file DB on an ephemeral disk is lost on restart and breaks with several instances. Run exactly ONE instance with a
 persistent volume, seed on first start, and say so in the readout. Scale path: Postgres with row locks (SELECT ... FOR UPDATE), Redis for
 chat memory, stateless instances, a queue for spikes, idempotency keys.
