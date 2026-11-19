@@ -130,8 +130,10 @@ def _event_intervals(conn, dock_id: str) -> list[tuple[datetime, datetime | None
     return out
 
 
-def _slot_blocker(conn, slot, shipment_id: str, now: datetime, with_events=True) -> tuple[str, str] | None:
-    """(reason, detail) if this single slot cannot be used by this shipment, else None."""
+def _slot_blocker(conn, slot, shipment_id: str, now: datetime, with_events=True,
+                  ignore_appointment_id: str | None = None) -> tuple[str, str] | None:
+    """(reason, detail) if this single slot cannot be used by this shipment, else None.
+    `ignore_appointment_id`: a pending appointment being re-checked at confirmation must not block itself."""
     if slot["slot_status"] != "OPEN":
         return SLOT_BLOCKED, f"slot {slot['slot_id']} status {slot['slot_status']} ({slot['block_reason'] or 'no reason'})"
     s, e = _dt(slot["slot_start_ts"]), _dt(slot["slot_end_ts"])
@@ -140,8 +142,8 @@ def _slot_blocker(conn, slot, shipment_id: str, now: datetime, with_events=True)
             if etype in BLOCKING_EVENTS and es < e and (ee is None or ee > s):
                 return DOCK_EVENT, f"{etype} on {slot['dock_id']} {es.isoformat()}..{ee.isoformat() if ee else 'open-ended'}"
     taken = conn.execute(
-        f"SELECT appointment_id FROM appointments WHERE slot_id=? AND appointment_status IN ({ACTIVE_IN})",
-        (slot["slot_id"], *ACTIVE_APPOINTMENT)).fetchone()
+        f"SELECT appointment_id FROM appointments WHERE slot_id=? AND appointment_status IN ({ACTIVE_IN}) AND appointment_id<>?",
+        (slot["slot_id"], *ACTIVE_APPOINTMENT, ignore_appointment_id or "")).fetchone()
     if taken:
         return SLOT_TAKEN, f"slot {slot['slot_id']} has active appointment {taken[0]}"
     holds = _has_holds_table(conn)
@@ -175,8 +177,14 @@ def _slot_blocker(conn, slot, shipment_id: str, now: datetime, with_events=True)
 
 def check_feasibility(conn: sqlite3.Connection, shipment_id: str, slot_id: str, now: datetime, *,
                       eta: datetime | None = None, latest_finish: datetime | None = None,
-                      gate_to_dock_min: int | None = None, allow_multi_slot: bool = True) -> Feasibility:
-    """Can this shipment use this slot (and any contiguous follow-on slots its unload needs)? First failing rule wins."""
+                      gate_to_dock_min: int | None = None, allow_multi_slot: bool = True,
+                      ignore_appointment_id: str | None = None, timing_now: datetime | None = None,
+                      check_arrival: bool = True) -> Feasibility:
+    """Can this shipment use this slot (and any contiguous follow-on slots its unload needs)? First failing rule wins.
+
+    `timing_now` replaces `now` ONLY in the arrival calculation (the confirm step re-checks capacity with the real `now`
+    but judges the truck's arrival as of the moment the hold was granted, so a valid hold does not turn TOO_EARLY just
+    because the clock moved). `check_arrival=False` skips TOO_EARLY entirely (the warehouse is making the call)."""
     now, eta, latest_finish = _aware(now, "now"), _aware(eta, "eta"), _aware(latest_finish, "latest_finish")
     _need_rows(conn)
     sh = conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (shipment_id,)).fetchone()
@@ -218,7 +226,7 @@ def check_feasibility(conn: sqlite3.Connection, shipment_id: str, slot_id: str, 
     if sh["load_weight_kg"] > slot["max_vehicle_weight_kg"]:
         return no(DOCK_WEIGHT_LIMIT, f"load {sh['load_weight_kg']} kg exceeds dock limit {slot['max_vehicle_weight_kg']} kg")
 
-    blocker = _slot_blocker(conn, slot, shipment_id, now)
+    blocker = _slot_blocker(conn, slot, shipment_id, now, ignore_appointment_id=ignore_appointment_id)
     if blocker:
         return no(*blocker)
 
@@ -226,9 +234,9 @@ def check_feasibility(conn: sqlite3.Connection, shipment_id: str, slot_id: str, 
     if eta is None:
         eta = effective_eta(conn, shipment_id)[0]
     gate = GATE_TO_DOCK_MIN.get(slot["facility_id"], DEFAULT_GATE_TO_DOCK_MIN) if gate_to_dock_min is None else gate_to_dock_min
-    arrival = max(eta, now) + timedelta(minutes=gate)
+    arrival = max(eta, _aware(timing_now, "timing_now") or now) + timedelta(minutes=gate)
     start, end = _dt(slot["slot_start_ts"]), _dt(slot["slot_end_ts"])
-    if arrival > start:
+    if check_arrival and arrival > start:
         return no(TOO_EARLY, f"truck can reach the dock at {arrival.isoformat()}, slot starts {start.isoformat()}", arrival=arrival)
     last_start = _rule_value(conn, slot["facility_id"], "LAST_NEW_START_TIME")  # RULE005
     if last_start:
@@ -244,7 +252,7 @@ def check_feasibility(conn: sqlite3.Connection, shipment_id: str, slot_id: str, 
             return no(UNLOAD_TOO_LONG, f"unload {sh['expected_unload_min']} min does not fit one {int((end - start).total_seconds() // 60)} min slot", arrival=arrival)
         nxt = conn.execute("SELECT * FROM appointment_slots WHERE dock_id=? AND slot_start_ts=?",
                            (slot["dock_id"], span_end.isoformat(timespec="seconds"))).fetchone()
-        why = _slot_blocker(conn, nxt, shipment_id, now) if nxt else (SLOT_BLOCKED, "no following slot on this dock")
+        why = _slot_blocker(conn, nxt, shipment_id, now, ignore_appointment_id=ignore_appointment_id) if nxt else (SLOT_BLOCKED, "no following slot on this dock")
         if why:
             return no(UNLOAD_TOO_LONG, f"unload {sh['expected_unload_min']} min needs the next slot too: {why[0]} ({why[1]})", arrival=arrival)
         slot_ids.append(nxt["slot_id"])

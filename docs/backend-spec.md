@@ -32,6 +32,11 @@ SLOT_TAKEN, TOO_EARLY, AFTER_LAST_START* (RULE005), UNLOAD_TOO_LONG, AFTER_CLOSE
 (* added beyond the original list.) CAPACITY_REDUCTION events are warnings, not blocks. The LLM only turns codes into plain words.
 Implemented in scheduler.py.
 
+## Implemented state mapping (real DB statuses; see capacity.py)
+held = `slot_holds.HELD` (5 min) | requested = appointment `PENDING_CONFIRMATION` (30 min, `is_current=0` while it replaces another)
+| confirmed = `CONFIRMED` | released/expired = hold `RELEASED`/`EXPIRED` | rescheduled = old appointment `CANCELLED` with reason RESCHEDULED
+| expired pending = `CANCELLED` with reason PENDING_EXPIRED | warehouse reject/infeasible = `REJECTED`.
+
 ## Operations
 list_options (ranked, earliest first) | hold_slot (atomic, idempotent by key, releases the shipment's previous hold) |
 confirm (re-check feasibility, fails if expired, swaps old appointment to rescheduled in the same transaction) | release |

@@ -178,6 +178,21 @@ def test_iso_requires_aware_datetime_and_uses_ist():
     assert db.iso(datetime(2026, 8, 4, 10, 0, tzinfo=db.IST)).endswith("+05:30")
 
 
+def test_connect_never_creates_a_missing_database(tmp_path):
+    missing = tmp_path / "typo.db"
+    with pytest.raises(FileNotFoundError):
+        db.connect(missing)
+    assert not missing.exists()
+
+
+def test_connect_handles_paths_with_spaces_and_special_characters(tmp_path):
+    p = tmp_path / "my db #1?.db"
+    db.build_from_seed(p)
+    c = db.connect(p)
+    assert c.execute("SELECT count(*) FROM shipments").fetchone()[0] == 21
+    c.close()
+
+
 def test_db_path_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "other.db"))
     assert db.db_path() == tmp_path / "other.db"

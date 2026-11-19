@@ -17,5 +17,6 @@ Status: written / screenshot done / on slide.
 | 01-data-audit | 11 | Missing contact, failed email (CON005, OM004) | written | 11-null-contact-data.* |
 | 01-data-audit | 12 | Dock overrun and gate-to-dock (APT1002/APT1004) | written | 12-dock-overrun-and-gate-to-dock.* |
 | 01-data-audit | 13 | Supporting queries (dock status, blocked slots, driver/vehicle/facility, indexes) | written | 13-supporting-claims.* |
+| 02-integrity | 01 | 10 drivers race one slot; same race with protections removed double-books 15/15 | written | 01-mutation-check.md/.txt, 02-integrity-and-capacity-tests.txt |
 
 Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of that file.
