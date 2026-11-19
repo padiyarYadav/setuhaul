@@ -1,0 +1,2 @@
+PROTECTED (real code): 15 races, winners per race = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], races with a double booking = 0
+BROKEN (no BEGIN IMMEDIATE, no unique index): 15 races, winners per race = [8, 10, 8, 9, 9, 10, 9, 10, 10, 10, 10, 10, 10, 9, 10], races with a double booking = 15

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -31,8 +32,12 @@ def db_path() -> Path:
 
 
 def connect(path: str | Path | None = None) -> sqlite3.Connection:
-    """New connection (one per thread/request). autocommit mode so we control BEGIN IMMEDIATE ourselves."""
-    conn = sqlite3.connect(str(path or db_path()), timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+    """New connection (one per thread/request). autocommit mode so we control BEGIN IMMEDIATE ourselves.
+    Never creates a database: a wrong DB_PATH raises instead of silently making an empty file."""
+    target = Path(path or db_path()).resolve()
+    if not target.is_file():
+        raise FileNotFoundError(f"database not found: {target} (check DB_PATH; build one with db.build_from_seed)")
+    conn = sqlite3.connect(f"file:{quote(str(target))}?mode=rw", uri=True, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")

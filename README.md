@@ -31,7 +31,18 @@ SHIPMENT_INACTIVE, WRONG_FACILITY, SLOT_BLOCKED, DOCK_UNAVAILABLE, DOCK_TYPE_MIS
 - Known limits (phase two, not reachable with this data: max unload 90 min, facilities close 21:00/22:00): spillover looks back one slot only (a booking spanning 3+ slots would leave the third looking free); slots starting after midnight at a facility that closes after midnight are not anchored to the opening day. After the `limit` early exit, `rejected` is partial, so show it only when fewer than `limit` options were found.
 - Known limit: `list_options` runs about 10-15 queries per slot (fine at 106 slots). Before the deployed run, load state once per call and evaluate in memory.
 
+## Booking flow (`capacity.py`, deterministic, no LLM; identity is passed in from the session token)
+Showing an option is NOT reserving. `hold_slot` (HELD, 5 min, one driver) -> `confirm_hold` (appointment `PENDING_CONFIRMATION`, waits for the warehouse, 30 min) -> `warehouse_confirm` (`CONFIRMED`). `release_hold`, `expire_holds` and `expire_pending` free capacity.
+- Every write runs in one `BEGIN IMMEDIATE` transaction and re-runs `scheduler.check_feasibility` inside it. The partial unique indexes are the last line of defence.
+- **Idempotent:** the same (driver, idempotency key) replays the original result; confirming or warehouse-confirming twice returns the same appointment.
+- **Change my appointment = one swap, never a second booking:** while the new appointment is pending it is stored with `is_current=0` and `replaced_appointment_id` set; the driver keeps the old slot until `warehouse_confirm` swaps them in one transaction (old row becomes CANCELLED/RESCHEDULED, since the supplied status list has no RESCHEDULED). If the warehouse never answers or rejects, the old appointment is untouched.
+- **Fails safely:** an expired hold, or an option that became infeasible between showing and confirming it (dock broke, slot taken), returns the reason code plus fresh alternatives and writes nothing but the release. A foreign or unknown id returns the same `NOT_FOUND`.
+- `warehouse_confirm` takes no identity: the API layer must expose it to warehouse/ops roles only, never to a driver token. `confirm_hold` re-checks capacity at the real `now` but judges the truck's arrival as of the hold time (the clock moving must not make a valid hold TOO_EARLY); the warehouse step skips the arrival clock. A newer confirmed choice supersedes an older pending one (`SUPERSEDED`).
+- `expire_pending` only touches appointments created through a hold, never the seeded pending rows (APT1013A, APT1014A).
+- Integrity proof: `tests/test_integrity.py` (10 drivers, one slot, exactly one winner; churn across adjacent slots; spillover race; duplicate holds, confirms and warehouse confirms). `evidence/02-integrity/01-mutation-check.md` shows the same race double-booking 15 of 15 times when the protections are removed.
+
 ## Assumptions (stated, to confirm with the client)
+- Hold TTL 5 min and pending-confirmation TTL 30 min (the supplied DB has no expiry column).
 - Gate-to-dock minutes: Jaipur 15, Gurugram 10 (audit sample n=2: 20 and 7 min).
 - RULE005: a slot starting exactly at 21:00 is allowed; later needs manual approval.
 - Tests use `now` = 2026-08-04T10:15+05:30 because the snapshot time is not stored.
