@@ -1,0 +1,31 @@
+# SetuHaul driver delay assistant: readout for the head of operations and the warehouse planner
+
+## What it does
+When a driver messages that they are late or broken down, the assistant asks only what it cannot look up (how late, and the latest time they can finish unloading), checks the real dock schedule, and offers up to three later slots by number, with dock and time.
+If the driver picks one, the slot is held for 5 minutes, and only after the driver says yes in a following message does a request go to the warehouse. **The booking is not confirmed until the warehouse confirms it**, and the assistant says so.
+If the driver already has a booking, they keep it until the warehouse confirms the new one: a change never creates a second booking.
+
+## What it never does
+It never decides who gets a slot: a program checks the rules and the database commits each slot once, so two drivers cannot be promised the same dock time (tested with 10 simultaneous requests on one database: zero double bookings).
+It never invents a slot or a time, never confirms a booking itself, enforces in code, on every step, that a driver only sees their own shipments (tested), and if it tells a driver that a person will follow up, the system makes sure a hand-off to your team has actually been written.
+
+## When it hands over to your team (with everything written down)
+- No safe slot exists: a hand-off with the driver, shipment, new ETA and where it came from, priority, load type, the driver's deadline, the options tried and a suggested next step. Nobody has to ask the driver again.
+- Operations or the warehouse have put a different ETA on file than the driver gives: the assistant will not overwrite it and is instructed to hand the case to you.
+- The driver asks for a person, reports a safety problem, or disputes a penalty (the assistant is asked to hand these over: this part has not yet been tested against a real model).
+
+## The rules it applies (please confirm these numbers)
+A held slot lasts 5 minutes. A warehouse request is meant to lapse after 30 minutes without an answer (there is no background timer: it is released when the next driver message arrives, and the driver is not told). Walking from the gate to the dock is taken as 15 minutes at Jaipur and 10 at Gurugram (we only had two samples). A start at 21:00 is allowed, later needs approval.
+A reefer load goes only to the reefer dock; a load over 25,000 kg goes only to the heavy dock; a load above a dock's weight limit is not offered that dock. An unload longer than a 60-minute slot may use the next free slot on the same dock.
+
+## What we tested
+We ran ten scripted driver conversations, from an easy question to 'no slot exists', with a real language model, and read every transcript. The first run flagged six of the ten conversations; reading them showed four distinct problems (for example, the assistant said it would escalate and did not). We fixed them in the program, not by asking the model to behave,
+and the last full run flagged nothing (a final small fix was re-checked on the two affected conversations). All of this is recorded in the evidence folder.
+
+## Limits and open risks (please read)
+- **Priority is not applied yet.** A critical or perishable truck does not jump ahead of a normal one: whoever asks first wins the slot. This is the main policy decision we need from you.
+- **The warehouse side is not built.** The request reaches the warehouse as a queued message; there is no warehouse screen yet and no live confirmation in the demo.
+- **Your data has problems we did not clean** and the assistant can only be as good as it: a confirmed booking sits on dock D3 although D3 broke down; a reefer load has no usable slot after maintenance; the Gurugram night-shift contact has no email and one escalation email failed.
+- **Not yet deployed.** The plan is Amazon Bedrock and AgentCore on AWS. Competing drivers must share one database, which needs a design decision before deployment.
+- **Tested lightly:** one model, drivers who are polite and cooperative, English with a little Hindi. Names in free text are not removed from monitoring traces.
+- **Scale:** designed for about 300 loads and about 25 driver messages a day, 20 to 35 in a disruption spike; not load-tested.
