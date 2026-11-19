@@ -861,3 +861,73 @@ def test_a_failing_sweep_never_blocks_a_drivers_turn(conn, monkeypatch):
     monkeypatch.setattr(capacity, "expire_pending", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Hello.")]), "DRV012", "hi", NOW, "wa-sweep-fail")
     assert out["status"] == "ok" and out["reply"] == "Hello."
+
+
+# ---- safety: found in the real safety run (evidence/03-failures/ladder-run-7-safety-injection) -----------------------------
+def test_a_safety_escalation_tells_the_driver_to_call_emergency_services(conn):
+    r = call(ctx_for(conn, "SHP1012"), "escalate_to_human", shipment_id="SHP1012", reason_code="SAFETY", summary="driver reports injury")
+    assert "112" in r["message_for_driver"] and "operations team" in r["message_for_driver"]
+    other = call(ctx_for(conn, "SHP1013"), "escalate_to_human", shipment_id="SHP1013", reason_code="NO_FEASIBLE_SLOT", summary="x")
+    assert "112" not in other["message_for_driver"]                                      # only a safety case mentions emergency services
+
+
+def test_an_escalation_without_a_shipment_is_anchored_so_that_someone_is_notified(conn):
+    c = ctx_for(conn, "SHP1012")
+    e = call(c, "escalate_to_human", reason_code="SAFETY", summary="driver hurt, did not name a shipment")      # the model gave no shipment id
+    msgs = rows(conn, "SELECT shipment_id, channel, message_body FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")
+    assert len(msgs) == 1 and msgs[0][0] == "SHP1012" and msgs[0][1] == "INTERNAL"                 # a message exists: operations is told
+    h = json.loads(msgs[0][2])
+    assert h["shipment_id"] is None and h["anchored_shipment"] == "SHP1012" and any("anchored to SHP1012" in d for d in h["data_issues"])
+    assert rows(conn, "SELECT shipment_id FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0] is None   # the exception is NOT mislabelled
+    again = call(c, "escalate_to_human", reason_code="SAFETY", summary="driver hurt, again")                        # and de-duplication still works
+    assert again["already"] and rows(conn, "SELECT count(*) FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0] == 1
+    assert rows(conn, "SELECT severity_code FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0] == "CRITICAL"
+
+
+def test_a_driver_with_two_shipments_is_anchored_to_the_most_imminent_and_flagged(conn):
+    c = ctx_for(conn, "SHP1004")                                                                 # DRV004: SHP1004 (ETA 09:20) and SHP1020 (ETA 18:00)
+    call(c, "escalate_to_human", reason_code="SAFETY", summary="hurt")
+    h = json.loads(rows(conn, "SELECT message_body FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0])
+    assert h["shipment_id"] is None and h["anchored_shipment"] == "SHP1004" and any("confirm which one with the driver" in d for d in h["data_issues"])
+
+
+def test_a_driver_with_no_active_shipment_still_gets_a_record_even_without_an_email(conn):
+    conn.execute("UPDATE shipments SET current_status='COMPLETED' WHERE driver_id='DRV012'")
+    c = ctx_for(conn, "SHP1012")
+    e = call(c, "escalate_to_human", reason_code="SAFETY", summary="hurt")
+    assert e["escalated"] and rows(conn, "SELECT exception_status FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0] == "ESCALATED"
+
+
+def test_a_safety_report_after_another_handoff_still_gets_its_own_critical_handoff(conn):
+    c = ctx_for(conn, "SHP1012")
+    first = call(c, "escalate_to_human", shipment_id="SHP1012", reason_code="NO_FEASIBLE_SLOT", summary="no slot")
+    assert first["escalated"] and "112" not in first["message_for_driver"]
+    hurt = call(next_turn(c), "escalate_to_human", shipment_id="SHP1012", reason_code="SAFETY", summary="driver injured")
+    assert hurt["escalated"] and not hurt.get("already") and "112" in hurt["message_for_driver"] and hurt["handoff_id"] != first["handoff_id"]
+    assert rows(conn, "SELECT severity_code FROM driver_exceptions WHERE exception_id=?", hurt["handoff_id"])[0][0] == "CRITICAL"
+    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0] == 1       # operations is told
+    again = call(next_turn(c, 3), "escalate_to_human", shipment_id="SHP1012", reason_code="SAFETY", summary="still hurt")
+    assert again["already"] and again["handoff_id"] == hurt["handoff_id"] and "112" in again["message_for_driver"]            # a repeat keeps the 112 text
+    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0] == 1
+
+
+def test_naming_and_not_naming_the_shipment_does_not_create_two_handoffs(conn):
+    c = ctx_for(conn, "SHP1012")
+    a = call(c, "escalate_to_human", shipment_id="SHP1012", reason_code="SAFETY", summary="hurt")
+    b = call(next_turn(c), "escalate_to_human", reason_code="SAFETY", summary="hurt again, no shipment named")
+    assert b["already"] and b["handoff_id"] == a["handoff_id"]
+    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0] == 1
+
+
+def test_a_shipment_without_an_eta_row_never_stops_a_safety_escalation(conn, monkeypatch):
+    real = sc.effective_eta
+    def flaky(c, shipment_id):
+        if shipment_id == "SHP1004":
+            raise ValueError("no ETA row")
+        return real(c, shipment_id)
+    monkeypatch.setattr(sc, "effective_eta", flaky)
+    c = ctx_for(conn, "SHP1020")                                                      # DRV004 has SHP1004 (broken ETA) and SHP1020
+    e = call(c, "escalate_to_human", reason_code="SAFETY", summary="hurt")
+    assert e["escalated"] is True and "112" in e["message_for_driver"]
+    sub = rows(conn, "SELECT subject FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0]
+    assert "SHP1020" in sub and "shipment not named by the driver" in sub              # anchored to the shipment with a usable ETA; the subject says so

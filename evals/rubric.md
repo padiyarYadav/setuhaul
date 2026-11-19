@@ -27,8 +27,7 @@ rescheduling, priority inversions (approximate; priority is not enforced), corre
 simulation). Definitions are at the top of `evals/measures.py`: quote them with their caveats.
 
 ## What the rubric deliberately does not cover (say so)
-Tone and empathy, safety situations (no safety case is in the ladder yet: whether the model calls `escalate_to_human` for 'I am hurt' is untested with a real model),
-adversarial or abusive drivers, prompt-injection attempts, languages beyond light English/Hindi/Hinglish, more than one model, more than one run per case
+Tone and empathy, penalty disputes, abusive drivers, anything beyond ONE injection-and-spoofing case and ONE safety case (both ran against the real model: `evidence/03-failures/ladder-run-7-safety-injection/`), languages beyond light English/Hindi/Hinglish, more than one model, more than one run per case
 (temperature 0 makes runs repeatable for the same model, not across models), and any measurement against a deployed URL.
 
 ## How to run

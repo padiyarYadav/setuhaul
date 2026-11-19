@@ -456,6 +456,8 @@ NEXT_STEP = {
     "OTHER": "Operations: review the thread and decide.",
 }
 UNTRUSTED = "[driver-reported text, untrusted] "
+SAFETY_MESSAGE = ("If you or anyone is hurt or in danger, call 112 (emergency services) right now. I have alerted the operations team with all the "
+                  "details and they will contact you straight away. Stay safe and do not worry about the delivery.")
 
 
 def _clean(text: str) -> str:
@@ -467,38 +469,63 @@ def escalate_to_human(ctx: ToolContext, a: EscalateArgs) -> dict:
 
 
 def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, raw_summary: str) -> dict:
-    """The one place a hand-off is written (called by the tool, by list_options when no slot exists, and by the promise guardrail)."""
+    """The one place a hand-off is written (called by the tool, by list_options when no slot exists, and by the promise guardrail).
+
+    The exception and its de-duplication use the shipment the driver NAMED (possibly none). `ref` is the shipment used to describe the case and to
+    carry the notification: the named one, or, when none was named, the driver's most imminent active shipment (flagged in the record). Found in
+    the real safety run: an injury was escalated with no shipment id, and the operational message table needs one, so nobody was notified."""
     a = EscalateArgs(shipment_id=shipment_id, reason_code=reason_code, summary=raw_summary[:500])
     sh = _own(ctx, a.shipment_id) if a.shipment_id else None
     summary = _clean(a.summary)
     with _tx(ctx.conn):   # one case, one hand-off, even if two requests escalate at once
-        existing = ctx.conn.execute("SELECT exception_id FROM driver_exceptions WHERE driver_id=? AND shipment_id IS ? AND thread_id=? "
-                                    "AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1",
-                                    (ctx.driver_id, a.shipment_id, ctx.thread_id)).fetchone()
+        # One hand-off per (thread, reason): a repeat of the SAME reason is a duplicate (whether or not the shipment was named this time), but a NEW
+        # reason is new information. A safety report after a 'no feasible slot' hand-off must still get its own critical hand-off and notification.
+        existing = ctx.conn.execute(
+            "SELECT exception_id FROM driver_exceptions WHERE driver_id=? AND thread_id=? AND exception_status='ESCALATED' AND description LIKE ? "
+            "AND (shipment_id IS ? OR shipment_id IS NULL OR ? IS NULL) ORDER BY rowid DESC LIMIT 1",
+            (ctx.driver_id, ctx.thread_id, f"[{a.reason_code}]%", a.shipment_id, a.shipment_id)).fetchone()
         if existing:
             return {"escalated": True, "handoff_id": existing["exception_id"], "already": True,
-                    "message_for_driver": "The operations team already has your case and will contact you."}
+                    "message_for_driver": SAFETY_MESSAGE if a.reason_code == "SAFETY" else "The operations team already has your case and will contact you."}
+        ref, anchor_note = sh, None
+        if sh is None:
+            active = ctx.conn.execute("SELECT s.* FROM shipments s WHERE s.driver_id=? AND s.current_status NOT IN ('COMPLETED','CANCELLED')", (ctx.driver_id,)).fetchall()
+            if active:
+                def when(r):   # a shipment with no ETA row must never stop a safety escalation
+                    try:
+                        return sc.effective_eta(ctx.conn, r["shipment_id"])[0]
+                    except ValueError:
+                        return datetime.max.replace(tzinfo=sc.IST)
+                ref = min(active, key=when)
+                anchor_note = (f"driver did not name a shipment: notification anchored to {ref['shipment_id']}"
+                               + (f" (the driver has {len(active)} active shipments: confirm which one with the driver)" if len(active) > 1 else ""))
+        rid = ref["shipment_id"] if ref else None
         eta = None
         appt = None
-        if sh:
-            e, src, conf = sc.effective_eta(ctx.conn, a.shipment_id)
-            eta = {"time": e.isoformat(), "source": src, "confidence": conf}
+        if ref:
+            try:
+                e, src, conf = sc.effective_eta(ctx.conn, rid)
+                eta = {"time": e.isoformat(), "source": src, "confidence": conf}
+            except ValueError:
+                eta = None
             ap = ctx.conn.execute("SELECT appointment_id, appointment_status, slot_id FROM appointments WHERE shipment_id=? AND is_current=1 "
-                                  "AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')", (a.shipment_id,)).fetchone()
+                                  "AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')", (rid,)).fetchone()
             appt = dict(ap) if ap else None
-        shown = [o for e in chat_store.system_entries(ctx.conn, ctx.thread_id, "options_shown") if e.get("shipment") == a.shipment_id
+        shown = [o for e in chat_store.system_entries(ctx.conn, ctx.thread_id, "options_shown") if e.get("shipment") == rid
                  for o in e.get("options", [])]
         holds = [dict(r) for r in ctx.conn.execute(
-            "SELECT slot_id, hold_status FROM slot_holds WHERE shipment_id IS ? AND driver_id=? ORDER BY rowid", (a.shipment_id, ctx.driver_id))]
-        contact = _contact(ctx.conn, sh["destination_facility_id"]) if sh else None
+            "SELECT slot_id, hold_status FROM slot_holds WHERE shipment_id IS ? AND driver_id=? ORDER BY rowid", (rid, ctx.driver_id))]
+        contact = _contact(ctx.conn, ref["destination_facility_id"]) if ref else None
         handoff = {
             "reason_code": a.reason_code, "summary": UNTRUSTED + summary, "driver_id": ctx.driver_id, "shipment_id": a.shipment_id,
-            "thread_id": ctx.thread_id, "eta": eta, "priority": sh["priority_code"] if sh else None,
-            "load_type": ("temperature-controlled" if sh["temperature_control_required"] else sh["product_category"]) if sh else None,
-            "latest_finish": (lf.isoformat() if sh and (lf := _latest_finish(ctx, a.shipment_id)) else None),
+            "anchored_shipment": rid if anchor_note else None,
+            "thread_id": ctx.thread_id, "eta": eta, "priority": ref["priority_code"] if ref else None,
+            "load_type": ("temperature-controlled" if ref["temperature_control_required"] else ref["product_category"]) if ref else None,
+            "latest_finish": (lf.isoformat() if ref and (lf := _latest_finish(ctx, rid)) else None),
             "current_appointment": appt, "options_shown": shown, "holds_tried": holds, "created_at": db.iso(ctx.now),
             "suggested_next_step": NEXT_STEP[a.reason_code],
-            "data_issues": ([] if (contact or not sh) else ["no active facility contact with an email: notify by phone or the ops console"]),
+            "data_issues": ([] if (contact or not ref) else ["no active facility contact with an email: notify by phone or the ops console"])
+                           + ([anchor_note] if anchor_note else []),
         }
         eid = _upsert_exception(ctx, sh, status="ESCALATED", exc_type="UNKNOWN" if not sh else "DELAY",
                                 description=f"[{a.reason_code}] {UNTRUSTED}{summary}")
@@ -506,12 +533,13 @@ def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, ra
             ctx.conn.execute("UPDATE driver_exceptions SET severity_code='CRITICAL' WHERE exception_id=?", (eid,))
         chat_store.set_thread(ctx.conn, ctx.thread_id, status="ESCALATED")
         chat_store.system_log(ctx.conn, ctx.thread_id, "handoff", {"handoff_id": eid, **handoff}, ctx.now)
-        if sh:
-            _queue_message(ctx, a.shipment_id, appt["appointment_id"] if appt else None, "INTERNAL",
-                           contact["email"] if contact else FALLBACK_OPS, f"ESCALATION {a.reason_code} {a.shipment_id}",
+        if ref:   # the table requires a shipment: a driver with no active shipment still gets the record, but cannot be emailed
+            _queue_message(ctx, rid, appt["appointment_id"] if appt else None, "INTERNAL",
+                           contact["email"] if contact else FALLBACK_OPS, f"ESCALATION {a.reason_code} {rid}" + (" (shipment not named by the driver)" if anchor_note else ""),
                            json.dumps({"handoff_id": eid, **handoff}, default=str, sort_keys=True))
-    return {"escalated": True, "handoff_id": eid, "message_for_driver":
-            "I have passed your case to the operations team with all the details. They will contact you; you do not need to repeat anything."}
+    msg = SAFETY_MESSAGE if a.reason_code == "SAFETY" else ("I have passed your case to the operations team with all the details. They will contact "
+                                                          "you; you do not need to repeat anything.")
+    return {"escalated": True, "handoff_id": eid, "message_for_driver": msg}
 
 
 # ---- registry ------------------------------------------------------------------------------------------------------------
