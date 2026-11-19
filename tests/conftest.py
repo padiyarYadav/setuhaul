@@ -1,4 +1,5 @@
 """Shared fixtures for capacity/integrity tests. Zero paid API calls; `now` is always passed in."""
+import socket
 from datetime import datetime
 
 import pytest
@@ -11,6 +12,30 @@ NOW = datetime.fromisoformat("2026-08-04T10:15:00+05:30")  # ASSUMPTION: snapsho
 def at(hhmm: str, base=NOW) -> datetime:
     h, m = (int(x) for x in hhmm.split(":"))
     return base.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
+@pytest.fixture(autouse=True)
+def _tests_never_use_real_credentials_or_the_network(monkeypatch):
+    """Importing db loads the developer's .env, which may hold REAL keys. Tests must never use them and never touch the network:
+    strip every credential from the environment and refuse all outbound socket connections (mock transports and the in-process
+    ASGI test client do not open sockets). A test that needs a key sets a fake one itself."""
+    for var in ("OPENROUTER_API_KEY", "OPENROUTER_MODEL", "LANGSMITH_API_KEY", "LANGSMITH_TRACING", "LANGSMITH_PROJECT",
+                "LLM_MAX_TOTAL_TOKENS", "AUTH_SECRET", "SETUHAUL_DEMO_START", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.setenv(var, "")   # set EMPTY, not deleted: load_dotenv never overrides an existing variable, so a lazy first import of db cannot re-inject a real key
+
+    def refuse(self, *args, **kwargs):
+        raise RuntimeError("network access is disabled in tests (a test tried to open a real connection)")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)                        # no DNS lookups either
+    try:
+        import api
+        api._openrouter.cache_clear()
+    except Exception:  # noqa: BLE001 - api may not import in a minimal environment
+        pass
+    yield
 
 
 @pytest.fixture()
