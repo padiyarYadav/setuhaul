@@ -37,6 +37,7 @@ AFTER_LAST_START = "AFTER_LAST_START"
 AFTER_CLOSE = "AFTER_CLOSE"
 AFTER_LATEST_FINISH = "AFTER_LATEST_FINISH"
 UNLOAD_TOO_LONG = "UNLOAD_TOO_LONG"
+RESERVED_FOR_HIGHER_PRIORITY = "RESERVED_FOR_HIGHER_PRIORITY"   # offer-time ordering only: see priority.py
 
 ACTIVE_APPOINTMENT = ("PENDING_CONFIRMATION", "CONFIRMED", "IN_PROGRESS")
 INACTIVE_SHIPMENT = ("COMPLETED", "CANCELLED")
@@ -276,7 +277,7 @@ def check_feasibility(conn: sqlite3.Connection, shipment_id: str, slot_id: str, 
 
 def list_options(conn: sqlite3.Connection, shipment_id: str, now: datetime, *, eta: datetime | None = None,
                  latest_finish: datetime | None = None, limit: int = 5, gate_to_dock_min: int | None = None,
-                 allow_multi_slot: bool = True) -> OptionsResult:
+                 allow_multi_slot: bool = True, exclude_slots: frozenset = frozenset()) -> OptionsResult:
     """Feasible slots for one shipment, earliest first (ties: dock code). `rejected` counts why other slots failed,
     which is what the no-slot escalation hand-off reports. Ranking across competing drivers is a separate policy.
     Scanning stops once `limit` options are found, so `rejected` is complete only when fewer than `limit` options exist
@@ -299,6 +300,9 @@ def list_options(conn: sqlite3.Connection, shipment_id: str, now: datetime, *, e
                               gate_to_dock_min=gate_to_dock_min, allow_multi_slot=allow_multi_slot)
         if not f.ok:
             res.rejected[f.reason] = res.rejected.get(f.reason, 0) + 1
+            continue
+        if exclude_slots and set(f.slot_ids) & exclude_slots:   # kept for a higher-ranked truck: offered to it first (nothing is held)
+            res.rejected[RESERVED_FOR_HIGHER_PRIORITY] = res.rejected.get(RESERVED_FOR_HIGHER_PRIORITY, 0) + 1
             continue
         if len(res.options) < limit:
             last = conn.execute("SELECT slot_end_ts FROM appointment_slots WHERE slot_id=?", (f.slot_ids[-1],)).fetchone()

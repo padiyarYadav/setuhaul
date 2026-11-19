@@ -24,6 +24,8 @@ Start: `.venv/bin/python scripts/chat_cli.py DRV013 --show-tools --budget 60000`
 - `/db` -> exactly one HELD row for the first slot. Say: *the model never decided this; the database transaction did, and 10 simultaneous requests are tested.*
 - `/as DRV013` then `Yes, confirm it.` -> the request goes to the warehouse and the assistant says it is NOT confirmed until the warehouse confirms. `/db` shows the pending request.
 
+**Scene 2b: priority (decision 7), replay recommended.** `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-9-priority L4-three-trucks --tools --pause 2`: the HIGH truck (DRV006) is offered the earliest slot; the two NORMAL trucks are not, and are told why; they still compete for the next slot and the database decides. Say: *priority orders who is OFFERED what first; nothing is reserved and the database is still the only arbiter.* Live version: as DRV006 report an hour late and say SHP1006 when asked, then switch to DRV012 and report the same: DRV012's list will not contain DRV006's first slot.
+
 **Scene 3: escalation (point f).** `/quit`, then `.venv/bin/python scripts/chat_cli.py DRV015 --show-tools`:
 - `My reefer unit failed. I'll reach by 6:30 pm tonight and I must finish unloading by 9 pm. Please find me a slot.` -> no feasible slot; a person will follow up. `/db` shows the hand-off written by code (`hand-offs=[...]`), not on the model's word.
 

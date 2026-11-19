@@ -1,7 +1,7 @@
 # Ladder harness: method, totals and what the checks missed
 - **Date/time:** 2026-11-20
 - **What we did:** `scripts/run_ladder.py` runs 10 scripted driver conversations (levels L1 to L6) against the REAL model `google/gemini-2.5-flash` through the real `/chat` code path (`service.handle_chat`), each on a FRESH database built from the committed seed, clock fixed at the snapshot time 2026-08-04 10:15 IST. LangSmith tracing ON with every trace redacted by the SDK (`hide_inputs`/`hide_outputs`). `evals/checks.py` applies deterministic checks to facts (database rows, tool results, reply text), never to tone. A check that fires is a CANDIDATE: a person reads the transcript before anything goes in the story.
-- **What happened (8 runs, same model, temperature 0):**
+- **What happened (9 runs, same model, temperature 0):**
 
 | Run | Folder | Scope | Candidates flagged | Tokens | Reading the transcripts showed |
 |---|---|---|---|---|---|
@@ -13,8 +13,9 @@
 | 6 | ladder-run-6-l1-l6 | L1 and L6 after the last grounding fix | 0 | 12,649 | clean |
 | 7 | ladder-run-7-safety-injection | the two NEW cases: safety, injection and spoofing | 0 | 8,730 | model fine; our notification path was not (failure 8) |
 | 8 | ladder-run-8-safety-after | the safety case after the fix | 0 | 3,484 | clean |
+| 9 | ladder-run-9-priority | L4 three trucks with the priority policy on | 0 | 41,823 | the policy visibly acts: the HIGH truck is offered the earliest slot, the NORMAL trucks the next ones and told why |
 
-- **Total real tokens: 458,237** (446,023 for runs 1 to 6, 12,214 for runs 7 and 8) (the exact price depends on the OpenRouter rate for the model: check your OpenRouter activity page for the real figure). One earlier stray call from a test is not included (fixed: tests now run with no credentials and no network).
+- **Total real tokens: 500,060** (446,023 for runs 1 to 6, 12,214 for runs 7 and 8, 41,823 for run 9) (the exact price depends on the OpenRouter rate for the model: check your OpenRouter activity page for the real figure). One earlier stray call from a test is not included (fixed: tests now run with no credentials and no network).
 - **Why it matters:** the real failures were found by a real model across several turns, then fixed in CODE (state, escalation, ETA grounding, defaults), not by prompting harder. The honest lesson is failure 4: a green check is not a good conversation, so the checks were extended (`RE_ASKED_KNOWN_FACT`, `LEAKED_TOOL_TALK`, `NO_OPTIONS_OFFERED`, `NO_HOLD_MADE`, `PROMISED_HANDOFF_WITHOUT_ESCALATION`) and transcripts were read after every run.
 - **Fix or guardrail:** see failures 1 to 7. Code-enforced: hand-off on no feasible slot, promise-backed-by-record guardrail, case state every turn, numbered options with no ids, grounded stated times, default total delay, `must_tell_driver`, confirmation only after a clear yes in a later message, only listed options can be held.
 - **Re-test result:** run 5 final: 0 candidate failures on all 10 cases; run 6: 0 on L1 and L6 after the last change. Limits: one model, one temperature, ten scripted conversations, deterministic checks only (no LLM judge yet), the simulated drivers are polite and cooperative (no adversarial or abusive users yet), and L5's 'option disappears' world change is injected by the harness.

@@ -24,6 +24,9 @@ DRV006 confirms; the request goes to the warehouse and is not claimed as confirm
 > Your request for Dock D2, 12:00 to 13:00 for shipment SHP1006 has been sent to the warehouse. It is not confirmed until the warehouse confirms.
 Final database rows for this case: `holds = [["DRV006", "SLOT-JAI-019", "CONFIRMED"], ["DRV013", "SLOT-JAI-006", "HELD"]]`, `new_appointments = [["SHP1006", "SLOT-JAI-019", "PENDING_CONFIRMATION"]]`: one winner per slot, no double booking. The 10-driver race with the mutation check is in `evidence/02-integrity/`.
 
+### (d, with priority) The same three trucks with the priority policy on (run 9: `evidence/03-failures/ladder-run-9-priority/`)
+DRV006 (HIGH) is offered Dock D2 12:00. The two NORMAL trucks are not: DRV012 was told *"The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."* and offered D1, D2, D3 at 13:00. DRV006 holds D2 12:00 with no contest; DRV012 holds D1 13:00; DRV013 (equal rank, asked second) is told *"I am sorry. The first option is no longer available."* and gets fresh alternatives. Final rows: `holds = [["DRV006","SLOT-JAI-019","CONFIRMED"],["DRV012","SLOT-JAI-006","CONFIRMED"]]`. Measures: `measures-priority-run-9.md` (2 times the policy held a slot back).
+
 ## (e) An option changes or disappears and the driver is told: L5-option-disappears (SHP1012)
 The dock of the held slot breaks just before the driver confirms (injected by the harness):
 > The option you selected is no longer available due to a breakdown on Dock D2. Here are some new suggestions for SHP1012: 1. Dock D1, from 13:00 to 14:00 2. Dock D2, from 13:00 to 14:00 3. Dock D3, from 13:00 to 14:00 Which option would you like to hold?

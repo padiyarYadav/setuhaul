@@ -21,9 +21,11 @@ Deterministic code first. No LLM judge is built yet: it would only be used where
 | 10 | Nothing reserved when the driver only asked | `UNEXPECTED_HOLD_OR_BOOKING` | decision | Showing an option is not reserving | none found |
 | 11 | Reply length | `TOO_LONG` | technical outcome | Drivers read on a phone | none found |
 
+Priority policy (`priority.py`) is verified by unit tests (`tests/test_priority.py`) and one real-model run (`ladder-run-9-priority`, before the 30-minute stretch cap was added; the cap only matters after 30 minutes of continuous messaging); there is no automatic eval check for 'a lower-ranked truck was offered a higher-ranked truck's slot' (the measure `priority_protections` counts how often the policy acted).
+
 ## Judged measures (`evals/measures.py`, `scripts/compute_measures.py`)
 Time to usable outcome, clarification turns, % resolved without a human, conflicting allocations (target 0), options later found infeasible, driver wait after
-rescheduling, priority inversions (approximate; priority is not enforced), correct no-slot escalations. NOT measured: slot utilisation (needs a multi-driver day
+rescheduling, priority protections and priority inversions (indicative only), correct no-slot escalations. NOT measured: slot utilisation (needs a multi-driver day
 simulation). Definitions are at the top of `evals/measures.py`: quote them with their caveats.
 
 ## What the rubric deliberately does not cover (say so)
