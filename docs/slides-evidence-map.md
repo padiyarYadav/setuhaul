@@ -8,7 +8,7 @@
 | 5 | Integrity proof | `evidence/02-integrity/01-mutation-check.md` | 0 of 15 vs 15 of 15 double bookings |
 | 6 | Real failures to evals to guardrails | `evidence/03-failures/` notes 01, 02, 03, 04 (pick 3 to 4) | before and after LangSmith traces (screenshots pending) |
 | 7 | Eval rubric and measures | `evals/rubric.md`, `evidence/06-scenario-run/measures-*.md` | before (first run) versus after (final run) |
-| 8 | Scheduling tool | not built | say so; phase two |
+| 8 | Priority policy (decision 7); scheduling tool not built | `priority.py`, `tests/test_priority.py`, `evidence/03-failures/ladder-run-9-priority`, decision register 7 | offer-time ordering, nothing reserved; scheduling tool: say so, phase two |
 | 9 | Limits, risks, phase two | decision register (open risks), client readout | priority not enforced; shared database for AWS |
 | 10 | Client readout | `docs/client-readout.md` | one paragraph |
 Also show explicitly: authentication (signed token, no identity in tool arguments), idempotency (keys derived in code, duplicate messages), and one scalability argument (stateless service, atomic database, idempotency keys; the honest ceiling is one SQLite file).

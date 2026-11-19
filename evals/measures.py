@@ -8,9 +8,10 @@ Definitions (be careful when quoting):
   conflicting_allocations  slots with more than one live hold or request in the final database (the database makes this 0 by design)
   options_later_infeasible tool results saying an option was no longer available AFTER it had been shown (contention or a world change)
   driver_wait_min          for each successful hold: slot start minus the ETA used (minutes the driver waits at the facility after rescheduling)
+  priority_protections     number of option lists in which the earliest slot was left out for a higher-ranked waiting truck (priority.py)
   priority_inversions      INDICATIVE ONLY (never quote it as a result): a driver who lost a contest (SLOT_TAKEN) while their shipment had a STRICTLY higher priority than every
-                           winner in the same case. NOTE: priority is not enforced (first come, first served, decided by the database transaction), so
-                           0 here means the arrival order happened to agree with priority, not that a policy was applied
+                           winner in the same case. The offer-time policy (priority.py) only protects trucks that are actively waiting and never overrides
+                           a hold or the database transaction, so a lower-ranked truck that holds first still keeps its hold
   Not measured: slot utilisation (needs a multi-driver day simulation, a single case on a fresh database cannot show it)."""
 from __future__ import annotations
 
@@ -71,6 +72,8 @@ def case_measures(case: dict, priorities: dict[str, str]) -> dict:
                 a = datetime.fromisoformat(r["option"]["start"])
                 b = datetime.fromisoformat(eta_used[t["driver"]])
                 waits.append(round((a - b).total_seconds() / 60))
+    protections = sum(1 for t in turns for c in t["tools"] if c["name"] == "list_options"
+                      and any("higher-priority" in m for m in (c.get("result") or {}).get("must_tell_driver", [])))
     live = [h for h in case["db"]["holds"] if h[2] in ("HELD", "CONFIRMED")]
     by_slot: dict[str, int] = {}
     for _, slot, _ in live:
@@ -83,7 +86,7 @@ def case_measures(case: dict, priorities: dict[str, str]) -> dict:
         "case": case["case"], "level": case["level"], "turns": len(turns), "clarification_turns": clar, "turns_to_usable": first,
         "outcomes": sorted(outcomes), "resolved_without_human": bool(outcomes) and not escalated, "escalated": escalated,
         "conflicting_allocations": sum(1 for n in by_slot.values() if n > 1), "options_later_infeasible": later_infeasible,
-        "driver_wait_min": waits, "priority_inversions": sorted(inversions), "contests_lost": len(losers), "tokens": case.get("tokens"),
+        "driver_wait_min": waits, "priority_inversions": sorted(inversions), "priority_protections": protections, "contests_lost": len(losers), "tokens": case.get("tokens"),
         "candidate_failures": len(case.get("failures", [])),
     }
 
@@ -102,7 +105,7 @@ def run_measures(run_dir: Path, priorities: dict[str, str]) -> dict:
             "conflicting_allocations": sum(c["conflicting_allocations"] for c in cases),
             "options_later_infeasible": sum(len(c["options_later_infeasible"]) for c in cases),
             "avg_driver_wait_min": round(sum(waits) / len(waits), 1) if waits else None, "holds_made": len(waits),
-            "priority_inversions": sum(len(c["priority_inversions"]) for c in cases), "contests_lost": sum(c["contests_lost"] for c in cases),
+            "priority_inversions": sum(len(c["priority_inversions"]) for c in cases), "priority_protections": sum(c["priority_protections"] for c in cases), "contests_lost": sum(c["contests_lost"] for c in cases),
             "candidate_failures": sum(c["candidate_failures"] for c in cases), "tokens": sum(c["tokens"] or 0 for c in cases),
         },
     }
@@ -117,7 +120,8 @@ def to_markdown(m: dict, title: str) -> str:
              f"| Conflicting or duplicate allocations (target 0) | {o['conflicting_allocations']} |",
              f"| Options later found infeasible (contention or a world change) | {o['options_later_infeasible']} |",
              f"| Average driver wait after rescheduling (minutes, {o['holds_made']} holds) | {o['avg_driver_wait_min']} |",
-             f"| Priority inversions (indicative only; priority is NOT enforced) | {o['priority_inversions']} of {o['contests_lost']} contests |",
+             f"| Priority inversions (indicative only) | {o['priority_inversions']} of {o['contests_lost']} contests |",
+             f"| Times the priority policy held a slot back for a higher-ranked truck | {o['priority_protections']} |",
              "| Slot utilisation | not measured (needs a multi-driver day simulation) |",
              f"| Candidate failures flagged by the checks | {o['candidate_failures']} |", f"| Model tokens | {o['tokens']} |", "",
              "| Case | Level | Turns | Clarification | To usable | Outcomes | Human | Late-infeasible | Wait (min) |", "|---|---|---|---|---|---|---|---|---|"]

@@ -21,6 +21,7 @@ import chat_store
 import db
 import eta as etamod
 import guardrails
+import priority
 import scheduler as sc
 
 log = logging.getLogger("setuhaul.tools")
@@ -366,7 +367,13 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
     exc = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
     if exc and exc["exception_status"] == "NEEDS_INFORMATION":
         return {"options": [], "blocked": "A clear delay or arrival time is still needed before options can be shown."}
-    res = sc.list_options(ctx.conn, a.shipment_id, ctx.now, latest_finish=_latest_finish(ctx, a.shipment_id), limit=3)
+    latest = _latest_finish(ctx, a.shipment_id)
+    protected, n_higher = priority.protected_slots(ctx.conn, a.shipment_id, ctx.now)   # offer-time priority: the earliest slot a higher-ranked truck is waiting for
+    res = sc.list_options(ctx.conn, a.shipment_id, ctx.now, latest_finish=latest, limit=3, exclude_slots=protected)
+    held_back = bool(protected) and (res.rejected.get(sc.RESERVED_FOR_HIGHER_PRIORITY, 0) > 0) and bool(res.options)
+    if protected and not res.options:   # never starve: if leaving the protected slots out leaves nothing, show them after all
+        res = sc.list_options(ctx.conn, a.shipment_id, ctx.now, latest_finish=latest, limit=3)
+        held_back = False
     options = [_option(o, i + 1) for i, o in enumerate(res.options)]
     with _tx(ctx.conn):
         chat_store.system_log(ctx.conn, ctx.thread_id, "options_shown",
@@ -376,6 +383,8 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
             _upsert_exception(ctx, sh, status="SLOT_OPTIONS_SHARED")
     out = {"options": options, "eta_used": res.eta.isoformat() if res.eta else None, "eta_confidence": res.eta_confidence,
            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."}
+    if held_back:
+        out["must_tell_driver"] = ["The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."]
     if not options:
         # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
         # when no feasible slot exists the hand-off is written here, and the model only relays it.

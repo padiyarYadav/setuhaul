@@ -86,3 +86,9 @@ def test_priority_is_never_guessed_for_a_driver_without_a_single_priority():
                       turn("DRV004", "gone", lost)], holds=[("DRV012", "S1", "HELD")])
     assert measures.case_measures(c, {"DRV012": "NORMAL"})["priority_inversions"] == []                  # DRV004 has two shipments: not in the map, not guessed
     assert measures.case_measures(c, {"DRV012": "NORMAL", "DRV004": "CRITICAL"})["priority_inversions"] == ["DRV004"]
+
+
+def test_priority_protections_are_counted_from_the_tool_results():
+    held_back = [tool("list_options", {"options": [{"number": 1}], "must_tell_driver": ["The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."]})]
+    c = case("p", [turn("DRV012", "options", held_back), turn("DRV013", "options", held_back), turn("DRV006", "options", [tool("list_options", {"options": [{"number": 1}]})])])
+    assert measures.case_measures(c, PRIO)["priority_protections"] == 2

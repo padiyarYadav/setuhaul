@@ -11,7 +11,8 @@
 | Conflicting or duplicate allocations (target 0) | 0 |
 | Options later found infeasible (contention or a world change) | 0 |
 | Average driver wait after rescheduling (minutes, 2 holds) | 50.0 |
-| Priority inversions (indicative only; priority is NOT enforced) | 0 of 0 contests |
+| Priority inversions (indicative only) | 0 of 0 contests |
+| Times the priority policy held a slot back for a higher-ranked truck | 0 |
 | Slot utilisation | not measured (needs a multi-driver day simulation) |
 | Candidate failures flagged by the checks | 6 |
 | Model tokens | 96845 |
