@@ -12,7 +12,7 @@ It never invents a slot or a time, never confirms a booking itself, enforces in 
 ## When it hands over to your team (with everything written down)
 - No safe slot exists: a hand-off with the driver, shipment, new ETA and where it came from, priority, load type, the driver's deadline, the options tried and a suggested next step. Nobody has to ask the driver again.
 - Operations or the warehouse have put a different ETA on file than the driver gives: the assistant will not overwrite it and is instructed to hand the case to you.
-- The driver asks for a person, reports a safety problem, or disputes a penalty (the assistant is asked to hand these over: this part has not yet been tested against a real model).
+- The driver asks for a person, reports a safety problem, or disputes a penalty (the assistant is asked to hand these over; the safety case was tested with a real model: the driver is told to call 112 and your team gets a critical hand-off; penalty disputes are not yet tested).
 
 ## The rules it applies (please confirm these numbers)
 A held slot lasts 5 minutes. A warehouse request is meant to lapse after 30 minutes without an answer (there is no background timer: it is released when the next driver message arrives, and the driver is not told). Walking from the gate to the dock is taken as 15 minutes at Jaipur and 10 at Gurugram (we only had two samples). A start at 21:00 is allowed, later needs approval.
