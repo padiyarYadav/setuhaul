@@ -1,0 +1,4 @@
+appointment_id  shipment_id  appointment_status    required_dock_type  tc  load_weight_kg  dock_id      dock_type  supports_refrigerated  max_vehicle_weight_kg  violation
+--------------  -----------  --------------------  ------------------  --  --------------  -----------  ---------  ---------------------  ---------------------  ---------
+APT1005         SHP1005      CONFIRMED             STANDARD            0   20500           DOCK-JAI-D3  STANDARD   0                      20000                  WEIGHT   
+APT1014A        SHP1014      PENDING_CONFIRMATION  STANDARD            0   21000           DOCK-JAI-D1  STANDARD   0                      20000                  WEIGHT   

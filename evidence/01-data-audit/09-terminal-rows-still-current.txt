@@ -1,0 +1,29 @@
+appointment_status    is_current  COUNT(*)
+--------------------  ----------  --------
+CANCELLED             0           4       
+COMPLETED             1           1       
+CONFIRMED             1           11      
+IN_PROGRESS           1           1       
+NO_SHOW               0           1       
+PENDING_CONFIRMATION  1           2       
+shipment_id  current_status  appts                   
+-----------  --------------  ------------------------
+SHP1012      IN_TRANSIT      APT1012A:CANCELLED:cur=0
+SHP1016      IN_TRANSIT      APT1016A:CANCELLED:cur=0
+SHP1018      ASSIGNED        APT1018:NO_SHOW:cur=0   
+SHP1021      ASSIGNED                                
+rows_with_replaced_id
+---------------------
+0                    
+appointment_id  slot_id       appointment_status  is_current
+--------------  ------------  ------------------  ----------
+APT1007         SLOT-JAI-003  CONFIRMED           1         
+APT1012A        SLOT-JAI-003  CANCELLED           0         
+appointment_id  appointment_status  shipment_id  current_status
+--------------  ------------------  -----------  --------------
+APT1012A        CANCELLED           SHP1012      IN_TRANSIT    
+APT1016A        CANCELLED           SHP1016      IN_TRANSIT    
+APT1018         NO_SHOW             SHP1018      ASSIGNED      
+appointment_id  slot_start_ts              updated_at                 checkin_id
+--------------  -------------------------  -------------------------  ----------
+APT1018         2026-08-04T12:00:00+05:30  2026-08-04T12:35:00+05:30            
