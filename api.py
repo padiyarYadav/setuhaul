@@ -2,6 +2,7 @@
 
 The database is created from the committed seed on first start, so a fresh persistent volume works with no manual step.
 /health reveals nothing sensitive. The interactive API docs are switched off. The wall clock is read here only (clock.now)."""
+import functools
 import logging
 import os
 import sqlite3
@@ -33,9 +34,19 @@ app = FastAPI(title="SetuHaul exception service", version=VERSION, lifespan=life
               docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@functools.lru_cache(maxsize=1)
+def _openrouter(api_key: str, model: str) -> LLM:
+    from llm_openrouter import OpenRouterLLM   # imported lazily: the tests and a model-less start do not need httpx
+    return OpenRouterLLM(api_key, model)
+
+
 def get_llm() -> LLM:
-    """Provider adapters (OpenRouter now, Amazon Bedrock for the final deployment) arrive in a later slice. Tests override this."""
-    raise NotConfigured("no model configured")
+    """OpenRouter for development when OPENROUTER_API_KEY and OPENROUTER_MODEL are set (one shared client, so the token budget
+    is process-wide). Amazon Bedrock (final deployment) gets its own adapter behind the same interface. Tests override this."""
+    key, model = os.environ.get("OPENROUTER_API_KEY", ""), os.environ.get("OPENROUTER_MODEL", "")
+    if not key or not model:
+        raise NotConfigured("no model configured")
+    return _openrouter(key, model)
 
 
 def current_driver(authorization: str | None = Header(default=None)) -> str:

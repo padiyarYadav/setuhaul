@@ -1,0 +1,48 @@
+"""PII redaction. Applied to EVERYTHING that leaves the process towards a third party (the model provider: every string in the
+messages, in tool results and in the tool-call arguments the model wrote earlier) and, in the tracing slice, to every trace.
+The model does not need phone numbers, emails, UPI ids, Aadhaar, vehicle registrations or licence numbers to schedule a dock slot.
+
+Patterns are deliberately strict so ids and times (2026-08-04T10:15, SHP1012, SLOT-JAI-019, HLD-ab12cd34ef56, '18500 kg') are never
+touched: a phone needs a +91/91/0 prefix or a 6-9 start with exactly ten digits, and may not be glued to ':' '-' '.' or a word.
+Names are NOT detected (phase two: Presidio). Redaction never decides anything; it only masks text on its way out."""
+import re
+import unicodedata
+
+_GUARD = r"(?<![\w:.\-])"
+_PATTERNS = (
+    ("EMAIL", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    ("UPI", re.compile(r"\b[\w.\-]{2,}@[a-z]{2,}\b")),                       # after EMAIL: ramu@okhdfc
+    ("PHONE", re.compile(
+        _GUARD + r"(?:(?:\+?91[\s\-]?)?\(?[6-9]\d{4}\)?[\s\-]?\d{5}"            # mobile: 10 digits, optional +91 / 91
+        r"|(?:\+91[\s\-]?|0)\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4})(?!\d)")),  # landline: needs +91 or a leading 0
+    ("PHONE", re.compile(_GUARD + r"1800[\s\-]?\d{3}[\s\-]?\d{3,4}(?!\d)")),
+    ("AADHAAR", re.compile(r"(?<![\w:.\-])[2-9]\d{3}[ \-]\d{4}[ \-]\d{4}(?!\d)")),
+    ("LICENCE", re.compile(r"\b[A-Z]{2}[ \-]?\d{2}[ \-]?(?:19|20)\d{2}\d{7}\b")),
+    ("VEHICLE_REG", re.compile(r"\b[A-Z]{2}[ \-]?\d{1,2}[ \-]?[A-Z]{1,3}[ \-]?\d{4}\b")),
+)
+
+
+def _ascii_digits(text: str) -> str:
+    """NFKC, then any Unicode decimal digit (Devanagari, full-width...) becomes its ASCII digit so patterns cannot be dodged."""
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c for c in text)
+
+
+def redact_text(text: str) -> str:
+    if not isinstance(text, str):
+        return text
+    text = _ascii_digits(text)
+    for label, pat in _PATTERNS:
+        text = pat.sub(f"[{label}]", text)
+    return text
+
+
+def redact_obj(obj):
+    """Redact every string (values and keys' values) inside nested dict/list structures; other types pass through."""
+    if isinstance(obj, str):
+        return redact_text(obj)
+    if isinstance(obj, dict):
+        return {k: redact_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [redact_obj(v) for v in obj]
+    return obj
