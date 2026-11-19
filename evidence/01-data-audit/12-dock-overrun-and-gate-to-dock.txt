@@ -1,0 +1,17 @@
+checkin_id  shipment_id  actual_dock_id  unload_start_ts            expected_unload_min  projected_unload_end_ist  next_slot     slot_start_ts              next_appt  shipment_id  next_eta                 
+----------  -----------  --------------  -------------------------  -------------------  ------------------------  ------------  -------------------------  ---------  -----------  -------------------------
+CHK1002     SHP1002      DOCK-JAI-D2     2026-08-04T08:08:00+05:30  70                   2026-08-04T09:18          SLOT-JAI-016  2026-08-04T09:00:00+05:30  APT1004    SHP1004      2026-08-04T09:20:00+05:30
+checkin_id  shipment_id  gate_to_dock_min  dock_to_unload_min  actual_unload_min  expected_unload_min
+----------  -----------  ----------------  ------------------  -----------------  -------------------
+CHK1001     SHP1001      20                5                   42                 50                 
+CHK1002     SHP1002      7                 3                                      70                 
+CHK1003     SHP1003                                                               45                 
+CHK1004     SHP1004                                                               60                 
+CHK1005     SHP1005                                                               75                 
+t             MAX(updated_at)          
+------------  -------------------------
+appointments  2026-08-04T16:30:00+05:30
+shipments     2026-08-04T16:30:00+05:30
+chat          2026-08-04T16:24:08+05:30
+eta           2026-08-04T16:25:00+05:30
+opmsg         2026-08-04T16:25:00+05:30

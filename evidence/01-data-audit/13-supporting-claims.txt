@@ -1,0 +1,38 @@
+dock_id      dock_code  dock_type  dock_status
+-----------  ---------  ---------  -----------
+DOCK-JAI-D3  D3         STANDARD   ACTIVE     
+DOCK-JAI-D5  D5         REEFER     ACTIVE     
+dock_event_id  dock_id      event_type          event_start_ts             event_end_ts               reason                                                  created_at               
+-------------  -----------  ------------------  -------------------------  -------------------------  ------------------------------------------------------  -------------------------
+DEVT001        DOCK-JAI-D3  BREAKDOWN           2026-08-04T09:15:00+05:30  2026-08-04T13:00:00+05:30  Hydraulic dock leveller failure                         2026-08-04T09:16:00+05:30
+DEVT002        DOCK-JAI-D5  MAINTENANCE         2026-08-04T18:00:00+05:30  2026-08-04T22:00:00+05:30  Planned refrigeration power maintenance                 2026-08-01T14:00:00+05:30
+DEVT003        DOCK-JAI-D2  CAPACITY_REDUCTION  2026-08-04T08:00:00+05:30  2026-08-04T09:20:00+05:30  Unload overrun from prior shift reduced turnover speed  2026-08-04T08:05:00+05:30
+slot_id       dock_id      slot_start_ts              slot_end_ts                slot_status  block_reason                   
+------------  -----------  -------------------------  -------------------------  -----------  -------------------------------
+SLOT-JAI-030  DOCK-JAI-D3  2026-08-04T09:00:00+05:30  2026-08-04T10:00:00+05:30  OPEN                                        
+SLOT-JAI-031  DOCK-JAI-D3  2026-08-04T10:00:00+05:30  2026-08-04T11:00:00+05:30  BLOCKED      Hydraulic leveller breakdown   
+SLOT-JAI-032  DOCK-JAI-D3  2026-08-04T11:00:00+05:30  2026-08-04T12:00:00+05:30  BLOCKED      Hydraulic leveller breakdown   
+SLOT-JAI-033  DOCK-JAI-D3  2026-08-04T12:00:00+05:30  2026-08-04T13:00:00+05:30  BLOCKED      Hydraulic leveller breakdown   
+SLOT-JAI-066  DOCK-JAI-D5  2026-08-04T17:00:00+05:30  2026-08-04T18:00:00+05:30  OPEN                                        
+SLOT-JAI-067  DOCK-JAI-D5  2026-08-04T18:00:00+05:30  2026-08-04T19:00:00+05:30  BLOCKED      Refrigeration power maintenance
+SLOT-JAI-068  DOCK-JAI-D5  2026-08-04T19:00:00+05:30  2026-08-04T20:00:00+05:30  BLOCKED      Refrigeration power maintenance
+SLOT-JAI-069  DOCK-JAI-D5  2026-08-04T20:00:00+05:30  2026-08-04T21:00:00+05:30  BLOCKED      Refrigeration power maintenance
+SLOT-JAI-070  DOCK-JAI-D5  2026-08-04T21:00:00+05:30  2026-08-04T22:00:00+05:30  BLOCKED      Refrigeration power maintenance
+driver_id  shipment_id  vehicle_id  destination_facility_id  current_status
+---------  -----------  ----------  -----------------------  --------------
+DRV003     SHP1003      VEH003      FAC-JAI-01               WAITING       
+DRV003     SHP1018      VEH003      FAC-JAI-01               ASSIGNED      
+DRV004     SHP1004      VEH004      FAC-JAI-01               WAITING       
+DRV004     SHP1020      VEH004      FAC-JAI-01               ASSIGNED      
+DRV006     SHP1006      VEH015      FAC-JAI-01               IN_TRANSIT    
+DRV006     SHP1021      VEH015      FAC-GGN-01               ASSIGNED      
+DRV007     SHP1007      VEH008      FAC-JAI-01               IN_TRANSIT    
+DRV007     SHP1016      VEH007      FAC-JAI-01               IN_TRANSIT    
+name                             sql                                                  
+-------------------------------  -----------------------------------------------------
+sqlite_autoindex_shipments_1                                                          
+
+sqlite_autoindex_shipments_2                                                          
+
+ix_shipments_destination_status  CREATE INDEX ix_shipments_destination_status         
+                                 ON shipments(destination_facility_id, current_status)

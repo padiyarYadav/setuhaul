@@ -1,0 +1,13 @@
+appointment_id  shipment_id  appointment_status  slot_id       slot_status  slot_start_ts              slot_end_ts                dock_event_id  event_type          event_start_ts             event_end_ts             
+--------------  -----------  ------------------  ------------  -----------  -------------------------  -------------------------  -------------  ------------------  -------------------------  -------------------------
+APT1005         SHP1005      CONFIRMED           SLOT-JAI-030  OPEN         2026-08-04T09:00:00+05:30  2026-08-04T10:00:00+05:30  DEVT001        BREAKDOWN           2026-08-04T09:15:00+05:30  2026-08-04T13:00:00+05:30
+APT1002         SHP1002      IN_PROGRESS         SLOT-JAI-015  OPEN         2026-08-04T08:00:00+05:30  2026-08-04T09:00:00+05:30  DEVT003        CAPACITY_REDUCTION  2026-08-04T08:00:00+05:30  2026-08-04T09:20:00+05:30
+APT1004         SHP1004      CONFIRMED           SLOT-JAI-016  OPEN         2026-08-04T09:00:00+05:30  2026-08-04T10:00:00+05:30  DEVT003        CAPACITY_REDUCTION  2026-08-04T08:00:00+05:30  2026-08-04T09:20:00+05:30
+dock_event_id  event_type          slot_id       slot_status  slot_start_ts              slot_end_ts              
+-------------  ------------------  ------------  -----------  -------------------------  -------------------------
+DEVT001        BREAKDOWN           SLOT-JAI-030  OPEN         2026-08-04T09:00:00+05:30  2026-08-04T10:00:00+05:30
+DEVT003        CAPACITY_REDUCTION  SLOT-JAI-015  OPEN         2026-08-04T08:00:00+05:30  2026-08-04T09:00:00+05:30
+DEVT003        CAPACITY_REDUCTION  SLOT-JAI-016  OPEN         2026-08-04T09:00:00+05:30  2026-08-04T10:00:00+05:30
+checkin_id  shipment_id  actual_dock_id  queue_state               notes                                                   
+----------  -----------  --------------  ------------------------  --------------------------------------------------------
+CHK1005     SHP1005                      WAITING_DOCK_UNAVAILABLE  Assigned dock D3 failed before truck could be called in.

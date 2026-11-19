@@ -1,0 +1,22 @@
+chat_message_id  thread_id  sender_reference  message_ts                 external_message_id  is_duplicate
+---------------  ---------  ----------------  -------------------------  -------------------  ------------
+MSG015           THR009     DRV006            2026-08-04T09:35:02+05:30  wa-9009              1           
+chat_message_id  chat_message_id  thread_id  thread_id  external_message_id  external_message_id  is_duplicate  is_duplicate
+---------------  ---------------  ---------  ---------  -------------------  -------------------  ------------  ------------
+MSG001           MSG015           THR001     THR009     wa-9001              wa-9009              0             1           
+chat_message_id
+---------------
+MSG001         
+exception_id  shipment_id  thread_id  exception_status   severity_code  dedupe_key                  
+------------  -----------  ---------  -----------------  -------------  ----------------------------
+EXC001        SHP1006      THR001     NEEDS_INFORMATION  HIGH           DRV006-SHP1006-20260804-0934
+EXC009        SHP1006      THR009     DUPLICATE          LOW            DRV006-SHP1006-20260804-0934
+dedupe_key                    COUNT(*)
+----------------------------  --------
+DRV006-SHP1006-20260804-0934  2       
+dup     orig    dedupe_key                    dedupe_key                    exact_match
+------  ------  ----------------------------  ----------------------------  -----------
+EXC009  EXC001  DRV006-SHP1006-20260804-0934  DRV006-SHP1006-20260804-0934  1          
+driver_id  shipment_id  n_threads  GROUP_CONCAT(thread_id)
+---------  -----------  ---------  -----------------------
+DRV006     SHP1006      2          THR001,THR009          
