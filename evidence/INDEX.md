@@ -26,5 +26,7 @@ Status: written / screenshot done / on slide.
 | 03-failures | 05 | Delay without kind asked again (L3, L4, L5) | written | 05-delay-without-a-kind-asked-again.md |
 | 03-failures | 06 | Broken appointment hidden, human promised (L5) | written | 06-broken-appointment-hidden-and-human-promised.md |
 | 03-failures | 07 | Two smaller state errors found by reading (L2, L1) | written | 07-smaller-state-errors-found-by-reading.md |
+| 06-scenario-run | 01 | Seven-point scenario (a)-(f) with real transcripts; (g) not built | written | 01-seven-point-scenario.md |
+| 06-scenario-run | 02 | Judged measures: final run and first run before fixes | written | measures-final-run.md, measures-first-run-before-fixes.md |
 
 Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of `audit/findings.md` (audit), `evidence/02-integrity/*.md` and the checklists in each `evidence/03-failures/*.md` (LangSmith traces: before and after).

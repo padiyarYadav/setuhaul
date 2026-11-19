@@ -836,3 +836,28 @@ def test_a_failing_span_reports_only_the_error_type_never_the_exception_text(mon
     with pytest.raises(ValueError):
         tracing.span("x", "chain", lambda: (_ for _ in ()).throw(ValueError("driver said call 9876543210")), inputs={})
     assert seen["error"] == "ValueError" and "9876543210" not in str(seen) and seen["closed_cleanly"]
+
+
+# ---- review round: the expiry sweep really runs, and the priority measure never guesses ------------------------------------
+def test_unconfirmed_requests_and_holds_lapse_when_the_next_driver_message_arrives(conn):
+    c, opts = prepared(conn)
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    call(next_turn(c), "confirm_option", shipment_id="SHP1012")                     # a pending request waiting for the warehouse
+    slot_row = rows(conn, "SELECT slot_id FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'")[0][0]
+    def active():
+        return rows(conn, "SELECT count(*) FROM appointments WHERE slot_id=? AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')", slot_row)[0][0]
+    assert active() == 1
+    service.handle_chat(conn, FakeLLM([AssistantTurn(text="ok")]), "DRV013", "hi", NOW + timedelta(minutes=10), "wa-sweep-1")   # inside the window: kept
+    assert active() == 1
+    service.handle_chat(conn, FakeLLM([AssistantTurn(text="ok")]), "DRV013", "hello", NOW + timedelta(minutes=31), "wa-sweep-2")  # another driver writes after 30 minutes
+    assert active() == 0                                                             # the lapsed request no longer blocks the slot
+    assert rows(conn, "SELECT cancellation_reason FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'")[0][0] == "PENDING_EXPIRED"
+    assert rows(conn, "SELECT appointment_status FROM appointments WHERE appointment_id IN ('APT1013A','APT1014A')")  # the seeded pending rows are untouched
+    assert {r[0] for r in rows(conn, "SELECT appointment_status FROM appointments WHERE appointment_id IN ('APT1013A','APT1014A')")} == {"PENDING_CONFIRMATION"}
+
+
+def test_a_failing_sweep_never_blocks_a_drivers_turn(conn, monkeypatch):
+    import capacity
+    monkeypatch.setattr(capacity, "expire_pending", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Hello.")]), "DRV012", "hi", NOW, "wa-sweep-fail")
+    assert out["status"] == "ok" and out["reply"] == "Hello."

@@ -7,6 +7,7 @@ import sqlite3
 from datetime import datetime
 
 import agent
+import capacity
 import chat_store
 import db
 import guardrails
@@ -25,6 +26,11 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                                                          stale_reply=agent.FALLBACK)
     if state == "duplicate":   # a replayed message never reaches the model or the tools a second time
         return {"thread_id": thread_id, "status": "duplicate" if ref else "processing", "reply": ref or PROCESSING, "tools": []}
+    try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 5 minutes, unconfirmed requests after 30)
+        capacity.expire_holds(conn, now)
+        capacity.expire_pending(conn, now)
+    except Exception as e:  # noqa: BLE001 - a failed sweep must never block a driver's turn
+        log.error("expiry sweep failed: %s", type(e).__name__)
     ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id=ref,
                             turn_key=external_message_id or ref, user_text=text)
     status, names = "ok", []
