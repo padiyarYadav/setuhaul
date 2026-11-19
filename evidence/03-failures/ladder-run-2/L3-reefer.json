@@ -1,0 +1,35 @@
+{
+  "case": "L3-reefer",
+  "level": "L3",
+  "title": "Temperature-controlled load must use the reefer dock (SHP1010)",
+  "tokens": 3061,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV010",
+      "driver_said": "Reefer truck, I'm about 30 minutes late. I can finish unloading by 8 pm.",
+      "reply": "I need to know your total delay or your estimated arrival time.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "shipment_id": "SHP1010",
+            "latest_finish": "20:00",
+            "delay_minutes": 30
+          },
+          "result": {
+            "recorded": false,
+            "needs_clarification": "About how many minutes late will you be in total, or what time do you expect to reach the gate?",
+            "basis": "no usable delay or arrival time"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -90,7 +90,8 @@ def test_parses_text_and_tool_calls_and_malformed_arguments():
 
 def test_malformed_arguments_are_rejected_by_the_tool_layer_not_executed(conn):
     ctx = tools.ToolContext(conn=conn, driver_id="DRV012", now=NOW, thread_id="THR002", message_id="M")
-    assert tools.call_tool(ctx, "get_my_shipments", {"_malformed_arguments": True}) == {"error": "invalid arguments", "fields": ["_malformed_arguments"]}
+    r = tools.call_tool(ctx, "get_my_shipments", {"_malformed_arguments": True})
+    assert r["error"] == "invalid arguments" and r["fields"] == ["_malformed_arguments"]
 
 
 # ---- failure handling: bounded, generic, no secrets ------------------------------------------------------------------------

@@ -1,0 +1,121 @@
+{
+  "case": "L2-vague-delay",
+  "level": "L2",
+  "title": "Vague 'I'm late', then facts one at a time (THR003, SHP1013)",
+  "tokens": 10805,
+  "failures": [
+    "TOOL_MISUSE (turn 3): declare_eta: I can't find that shipment on your account."
+  ],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV013",
+      "driver_said": "I'm running late.",
+      "reply": "What happened, and is it fixed? What is your latest ETA, or how many minutes total will you be delayed? What is the latest time you can finish unloading?",
+      "status": "ok",
+      "tools": []
+    },
+    {
+      "driver": "DRV013",
+      "driver_said": "About an hour. There was an accident on the highway, the truck is fine.",
+      "reply": "I have recorded your approximate 60-minute delay due to traffic, making your new ETA 11:00 AM.\n\nHere are some suggested alternative slots:\n1. Dock D2, 12:00 PM to 1:00 PM\n2. Dock D1, 1:00 PM to 2:00 PM\n3. Dock D2, 1:00 PM to 2:00 PM\n\nThese are suggestions only. Which option would you like to hold?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "get_my_shipments",
+          "args": {},
+          "result": {
+            "shipments": [
+              {
+                "shipment_id": "SHP1013",
+                "status": "IN_TRANSIT",
+                "destination": "SetuHaul Jaipur Distribution Centre",
+                "priority": "NORMAL",
+                "eta": "2026-08-04T11:00:00+05:30",
+                "eta_source": "DRIVER_DECLARED",
+                "eta_confidence": "LOW"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "name": "declare_eta",
+          "args": {
+            "approximate": true,
+            "reason": "TRAFFIC",
+            "delay_minutes": 60,
+            "shipment_id": "SHP1013",
+            "delay_kind": "TOTAL_DELAY"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T11:00:00+05:30",
+            "confidence": "LOW",
+            "basis": "plan ETA 2026-08-04T10:00:00+05:30 + 60 min total delay",
+            "latest_finish": null
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1013"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D2",
+                "start": "2026-08-04T12:00:00+05:30",
+                "end": "2026-08-04T13:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D1",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D2",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T11:00:00+05:30",
+            "eta_confidence": "LOW",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV013",
+      "driver_said": "I have to finish unloading by 3 pm.",
+      "reply": "I can't find that shipment on your account. Do you have another shipment ID?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_minutes": 60,
+            "latest_finish": "15:00",
+            "reason": "TRAFFIC",
+            "shipment_id": "89271",
+            "approximate": true
+          },
+          "result": {
+            "error": "I can't find that shipment on your account."
+          }
+        }
+      ]
+    }
+  ]
+}

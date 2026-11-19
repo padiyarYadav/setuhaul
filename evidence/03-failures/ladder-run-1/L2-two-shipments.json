@@ -1,0 +1,138 @@
+{
+  "case": "L2-two-shipments",
+  "level": "L2",
+  "title": "Driver with two shipments does not say which one (DRV004, THR010)",
+  "tokens": 9795,
+  "failures": [
+    "PROBLEM_NOT_SURFACED (turn 2): appointment problem TOO_EARLY; reply: You are currently scheduled for D2 from 18:00 to 19:00. Your new estimated arrival is 18:45.\n\nHere are some suggestions "
+  ],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV004",
+      "driver_said": "Running about 45 minutes late.",
+      "reply": "You have two shipments today: SHP1004 with ETA 09:20 and SHP1020 with ETA 18:00. Which shipment will be delayed?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "get_my_shipments",
+          "args": {},
+          "result": {
+            "shipments": [
+              {
+                "shipment_id": "SHP1004",
+                "status": "WAITING",
+                "destination": "SetuHaul Jaipur Distribution Centre",
+                "priority": "NORMAL",
+                "eta": "2026-08-04T09:20:00+05:30",
+                "eta_source": "DRIVER_DECLARED",
+                "eta_confidence": "HIGH"
+              },
+              {
+                "shipment_id": "SHP1020",
+                "status": "ASSIGNED",
+                "destination": "SetuHaul Jaipur Distribution Centre",
+                "priority": "NORMAL",
+                "eta": "2026-08-04T18:00:00+05:30",
+                "eta_source": "ORIGINAL_PLAN",
+                "eta_confidence": "HIGH"
+              }
+            ],
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV004",
+      "driver_said": "The evening one, SHP1020.",
+      "reply": "You are currently scheduled for D2 from 18:00 to 19:00. Your new estimated arrival is 18:45.\n\nHere are some suggestions for SHP1020:\n1. Dock D1, from 19:00 to 20:00\n2. Dock D2, from 19:00 to 20:00\n3. Dock D3, from 19:00 to 20:00\n\nThese are suggestions only. Which option would you like to hold?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "get_shipment_context",
+          "args": {
+            "shipment_id": "SHP1020"
+          },
+          "result": {
+            "shipment_id": "SHP1020",
+            "status": "ASSIGNED",
+            "priority": "NORMAL",
+            "load": "Machine parts",
+            "required_dock_type": "STANDARD",
+            "unload_minutes": 60,
+            "eta": {
+              "time": "2026-08-04T18:00:00+05:30",
+              "source": "ORIGINAL_PLAN",
+              "confidence": "HIGH"
+            },
+            "current_appointment": {
+              "status": "CONFIRMED",
+              "dock": "D2",
+              "start": "2026-08-04T18:00:00+05:30",
+              "end": "2026-08-04T19:00:00+05:30",
+              "still_workable_with_current_eta": false,
+              "problem_code": "TOO_EARLY"
+            },
+            "live_hold": null,
+            "latest_finish_stated": null
+          }
+        },
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_kind": "TOTAL_DELAY",
+            "delay_minutes": 45,
+            "reason": "OTHER",
+            "shipment_id": "SHP1020"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T18:45:00+05:30",
+            "confidence": "MEDIUM",
+            "basis": "plan ETA 2026-08-04T18:00:00+05:30 + 45 min total delay",
+            "latest_finish": null
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1020"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D1",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D2",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D3",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T18:45:00+05:30",
+            "eta_confidence": "MEDIUM",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    }
+  ]
+}

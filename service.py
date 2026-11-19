@@ -9,7 +9,9 @@ from datetime import datetime
 import agent
 import chat_store
 import db
+import guardrails
 import tools
+import tracing
 from llm import LLM
 
 log = logging.getLogger("setuhaul.service")
@@ -17,7 +19,8 @@ PROCESSING = "Your earlier message is still being handled. Please wait a moment.
 
 
 def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, now: datetime,
-                external_message_id: str | None = None) -> dict:
+                external_message_id: str | None = None, capture: list | None = None) -> dict:
+    """`capture`, when given, receives the full tool trace of this turn (for the evaluation harness; the HTTP layer never passes it)."""
     state, thread_id, ref = chat_store.claim_driver_message(conn, driver_id, text, external_message_id, now,
                                                          stale_reply=agent.FALLBACK)
     if state == "duplicate":   # a replayed message never reaches the model or the tools a second time
@@ -26,14 +29,28 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                             turn_key=external_message_id or ref, user_text=text)
     status, names = "ok", []
     try:
-        reply = agent.run_turn(llm, ctx, chat_store.history(conn, thread_id), text)
+        reply = tracing.span("chat_turn", "chain", lambda: agent.run_turn(llm, ctx, chat_store.history(conn, thread_id), text),
+                             inputs={"driver_message": text}, metadata={"driver_id": driver_id, "thread_id": thread_id})
         reply_text, names = reply.text, [t["name"] for t in reply.tool_trace]
+        if capture is not None:
+            capture.extend(reply.tool_trace)
     except Exception as e:  # noqa: BLE001 - provider outage, database error, bug: never strand the driver
         log.error("agent turn failed: %s", type(e).__name__)   # the type only: no message text, no driver data
         status, reply_text = "error", agent.FALLBACK
         res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
         if "error" in res:
             log.error("escalation after a failed turn also failed: %s", res["error"])
+    if status == "ok" and guardrails.promises_handoff(reply_text) and not conn.execute(
+            "SELECT 1 FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED' LIMIT 1", (thread_id,)).fetchone():
+        # the reply promises a person will follow up but no hand-off exists: create it now, so the promise is true
+        th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone()
+        args = {"shipment_id": th["shipment_id"] if th else None, "reason_code": "OTHER",
+                "summary": "The assistant told the driver a person would follow up; this hand-off was created by the system guardrail."}
+        res = tools.call_tool(ctx, "escalate_to_human", args)
+        if capture is not None:
+            capture.append({"name": "escalate_to_human", "args": args, "result": res, "by": "guardrail"})
+        if "error" in res:
+            log.error("guardrail hand-off failed: %s", res["error"])
     for attempt in (1, 2):   # the reply row is what makes a retry recover: try twice before giving up
         try:
             with db.immediate(conn):

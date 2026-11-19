@@ -1,0 +1,74 @@
+{
+  "case": "L3-heavy",
+  "level": "L3",
+  "title": "31 tonne load needs the heavy dock (SHP1016)",
+  "tokens": 5498,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV007",
+      "driver_said": "My 31 tonne load, shipment SHP1016, is running 40 minutes late. I can finish by 9 pm.",
+      "reply": "Here are some suggestions for SHP1016:\n1. Dock D6, from 12:30 to 14:00\n2. Dock D6, from 14:00 to 15:30\n3. Dock D6, from 15:30 to 17:00",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "reason": "OTHER",
+            "latest_finish": "21:00",
+            "shipment_id": "SHP1016",
+            "delay_minutes": 40,
+            "delay_kind": "TOTAL_DELAY"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T11:10:00+05:30",
+            "confidence": "MEDIUM",
+            "basis": "plan ETA 2026-08-04T10:30:00+05:30 + 40 min total delay",
+            "latest_finish": "2026-08-04T21:00:00+05:30",
+            "must_tell_driver": []
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1016"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D6",
+                "start": "2026-08-04T12:30:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D6",
+                "start": "2026-08-04T14:00:00+05:30",
+                "end": "2026-08-04T15:30:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D6",
+                "start": "2026-08-04T15:30:00+05:30",
+                "end": "2026-08-04T17:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T11:10:00+05:30",
+            "eta_confidence": "MEDIUM",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    }
+  ]
+}

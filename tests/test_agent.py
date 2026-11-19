@@ -52,7 +52,7 @@ def rows(conn, sql, *p):
 
 # ---- security: identity ---------------------------------------------------------------------------------------------
 def test_no_tool_schema_accepts_an_identity(conn):
-    banned = {"driver_id", "driver", "user_id", "user", "phone", "identity", "token", "driver_name"}
+    banned = {"driver_id", "driver", "user_id", "user", "phone", "identity", "token", "driver_name", "slot_id", "hold_id", "appointment_id"}
     for s in tools.schemas():
         assert banned.isdisjoint(s["parameters"].get("properties", {})), s["name"]
 
@@ -60,7 +60,7 @@ def test_no_tool_schema_accepts_an_identity(conn):
 def test_injected_identity_argument_is_rejected_not_ignored(conn):
     c = ctx_for(conn, "SHP1012")
     r = call(c, "get_shipment_context", shipment_id="SHP1013", driver_id="DRV013")
-    assert r == {"error": "invalid arguments", "fields": ["driver_id"]}
+    assert r["error"] == "invalid arguments" and r["fields"] == ["driver_id"]
 
 
 def test_driver_cannot_read_or_act_on_another_drivers_shipment(conn):
@@ -71,7 +71,9 @@ def test_driver_cannot_read_or_act_on_another_drivers_shipment(conn):
     assert foreign == unknown == {"error": tools.NOT_FOUND}
     for name, args in (("declare_eta", {"shipment_id": "SHP1013", "delay_minutes": 30, "delay_kind": "TOTAL_DELAY"}),
                        ("list_options", {"shipment_id": "SHP1013"}),
-                       ("hold_option", {"shipment_id": "SHP1013", "slot_id": "SLOT-JAI-021"}),
+                       ("hold_option", {"shipment_id": "SHP1013", "option_number": 1}),
+                       ("confirm_option", {"shipment_id": "SHP1013"}),
+                       ("cancel_hold", {"shipment_id": "SHP1013"}),
                        ("escalate_to_human", {"shipment_id": "SHP1013", "reason_code": "OTHER", "summary": "x"})):
         assert call(c, name, **args) == {"error": tools.NOT_FOUND}, name
     assert rows(conn, "SELECT count(*) FROM eta_updates")[0][0] == eta_before            # nothing was written
@@ -85,10 +87,11 @@ def test_my_shipments_lists_only_my_active_shipments(conn):
     assert "phone" not in json.dumps(r)
 
 
-def test_unknown_tool_and_unknown_hold(conn):
+def test_unknown_tool_and_nothing_held(conn):
     c = ctx_for(conn, "SHP1012")
     assert call(c, "drop_database") == {"error": "unknown tool"}
-    assert call(c, "confirm_option", hold_id="HLD-nope") == {"error": "I can't find that hold on your account."}
+    assert call(next_turn(c), "confirm_option", shipment_id="SHP1012") == {"error": "Nothing is held for this shipment. Show options and hold one first."}
+    assert call(c, "cancel_hold", shipment_id="SHP1012") == {"ok": True, "status": "NOTHING_HELD"}
 
 
 # ---- ETA rule (decision 3), applied to the two messages ------------------------------------------------------------
@@ -150,45 +153,53 @@ def test_options_follow_the_declared_eta_and_are_suggestions_only(conn):
     assert rows(conn, "SELECT 1 FROM slot_holds") == []                       # showing is not reserving
 
 
+def number_of(options, like):
+    """Number of the option in `options` that is the same dock and start as `like` (slot ids are never shown to the model)."""
+    return next(o["number"] for o in options if (o["dock"], o["start"]) == (like["dock"], like["start"]))
+
+
 def test_two_drivers_chase_one_option_one_wins_other_gets_alternatives_without_leaks(conn):
     a, b = ctx_for(conn, "SHP1012", "MSG-A"), ctx_for(conn, "SHP1013", "MSG-B")
     for c, s in ((a, "SHP1012"), (b, "SHP1013")):
         call(c, "declare_eta", shipment_id=s, delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
     oa, ob = call(a, "list_options", shipment_id="SHP1012")["options"], call(b, "list_options", shipment_id="SHP1013")["options"]
-    shared = next(o["option_ref"] for o in oa if o["option_ref"] in {x["option_ref"] for x in ob})
-    win = call(a, "hold_option", shipment_id="SHP1012", slot_id=shared)
-    lose = call(b, "hold_option", shipment_id="SHP1013", slot_id=shared)
+    shared = next(o for o in oa if (o["dock"], o["start"]) in {(x["dock"], x["start"]) for x in ob})
+    win = call(a, "hold_option", shipment_id="SHP1012", option_number=shared["number"])
+    lose = call(b, "hold_option", shipment_id="SHP1013", option_number=number_of(ob, shared))
     assert win["ok"] and not lose["ok"] and lose["reason"] == sc.SLOT_TAKEN and lose["alternatives"]
-    assert all(o["option_ref"] != shared for o in lose["alternatives"])
+    assert all((o["dock"], o["start"]) != (shared["dock"], shared["start"]) for o in lose["alternatives"])
     blob = json.dumps(lose)
-    assert win["hold_id"] not in blob and "DRV012" not in blob and "detail" not in lose        # nothing about the winner leaks
+    assert "hold_id" not in json.dumps(win) and "DRV012" not in blob and "detail" not in lose        # nothing about the winner leaks
 
 
 def test_confirm_needs_a_hold_and_tells_the_driver_when_the_option_disappears(conn):
-    c = ctx_for(conn, "SHP1012")
-    call(c, "declare_eta", shipment_id="SHP1012", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
-    opt = call(c, "list_options", shipment_id="SHP1012")["options"][0]
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opt["option_ref"])
-    d = rows(conn, "SELECT dock_id, slot_start_ts, slot_end_ts FROM appointment_slots WHERE slot_id=?", opt["option_ref"])[0]
+    c, opts = prepared(conn)
+    h = call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    d = rows(conn, "SELECT s.dock_id, s.slot_start_ts, s.slot_end_ts FROM slot_holds x JOIN appointment_slots s ON s.slot_id=x.slot_id "
+                   "WHERE x.driver_id='DRV012' AND x.hold_status='HELD'")[0]
     conn.execute("INSERT INTO dock_status_events(dock_event_id,dock_id,event_type,event_start_ts,event_end_ts,reason,created_at) "
                  "VALUES ('E-X',?,'BREAKDOWN',?,?,'test',?)", (d[0], d[1], d[2], NOW.isoformat()))
-    r = call(next_turn(c), "confirm_option", hold_id=h["hold_id"])
-    assert not r["ok"] and r["reason"] == sc.DOCK_EVENT and "option changed" in r["detail"] and r["alternatives"]
+    r = call(next_turn(c), "confirm_option", shipment_id="SHP1012")
+    assert h["ok"] and not r["ok"] and r["reason"] == sc.DOCK_EVENT and "option changed" in r["detail"] and r["alternatives"]
+
+
+def appointment_of(conn, ship):
+    return rows(conn, "SELECT appointment_id FROM appointments WHERE shipment_id=? AND appointment_id LIKE 'APT-HLD-%'", ship)[0][0]
 
 
 def test_confirm_queues_a_warehouse_request_and_does_not_claim_confirmation(conn):
-    c = ctx_for(conn, "SHP1012")
-    call(c, "declare_eta", shipment_id="SHP1012", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
-    opt = call(c, "list_options", shipment_id="SHP1012")["options"][0]
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opt["option_ref"])
-    r = call(next_turn(c), "confirm_option", hold_id=h["hold_id"])
+    c, opts = prepared(conn)
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    r = call(next_turn(c), "confirm_option", shipment_id="SHP1012")
     assert r["ok"] and r["status"] == "CONFIRMED_PENDING" and "NOT confirmed" in r["next"]
-    om = rows(conn, "SELECT channel, delivery_status, recipient_address FROM operational_messages WHERE appointment_id=?", r["appointment_id"])
+    assert "appointment_id" not in r and "hold_id" not in r                                         # no internal ids reach the model
+    appt = appointment_of(conn, "SHP1012")
+    om = rows(conn, "SELECT channel, delivery_status, recipient_address FROM operational_messages WHERE appointment_id=?", appt)
     assert [tuple(x) for x in om] == [("EMAIL", "QUEUED", om[0][2])]
-    assert rows(conn, "SELECT appointment_status FROM appointments WHERE appointment_id=?", r["appointment_id"])[0][0] == "PENDING_CONFIRMATION"
-    again = call(next_turn(c, 3), "confirm_option", hold_id=h["hold_id"])                    # replay: no second email, same appointment
-    assert again["replayed"] and again["appointment_id"] == r["appointment_id"]
-    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE appointment_id=?", r["appointment_id"])[0][0] == 1
+    assert rows(conn, "SELECT appointment_status FROM appointments WHERE appointment_id=?", appt)[0][0] == "PENDING_CONFIRMATION"
+    again = call(next_turn(c, 3), "confirm_option", shipment_id="SHP1012")                          # replay: no second email, same appointment
+    assert again["replayed"] and appointment_of(conn, "SHP1012") == appt
+    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE appointment_id=?", appt)[0][0] == 1
 
 
 # ---- escalation (no feasible slot) -----------------------------------------------------------------------------------
@@ -196,9 +207,10 @@ def test_no_slot_reefer_escalates_with_a_complete_handoff_once(conn):
     c = ctx_for(conn, "SHP1015")
     call(c, "declare_eta", shipment_id="SHP1015", stated_eta="18:30", latest_finish="21:00", reason="BREAKDOWN", note="reefer unit")
     r = call(c, "list_options", shipment_id="SHP1015")
-    assert r["options"] == [] and "NO_FEASIBLE_SLOT" in r["instruction"] and r["no_option_reasons"]
+    # rule 8 is enforced IN CODE: with no feasible slot, list_options itself writes the hand-off (the model only relays it)
+    assert r["options"] == [] and r["escalated"] is True and "ALREADY been handed" in r["instruction"] and r["no_option_reasons"]
     e = call(c, "escalate_to_human", shipment_id="SHP1015", reason_code="NO_FEASIBLE_SLOT", summary="No reefer slot after maintenance")
-    assert e["escalated"] and e["handoff_id"]
+    assert e["escalated"] and e["handoff_id"] and e["already"]
     exc = rows(conn, "SELECT exception_status FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0]
     assert exc == "ESCALATED"
     assert rows(conn, "SELECT thread_status FROM chat_threads WHERE thread_id=?", c.thread_id)[0][0] == "ESCALATED"
@@ -212,6 +224,7 @@ def test_no_slot_reefer_escalates_with_a_complete_handoff_once(conn):
     assert h["latest_finish"].startswith("2026-08-04T21:00") and h["driver_id"] == "DRV015"
     again = call(c, "escalate_to_human", shipment_id="SHP1015", reason_code="NO_FEASIBLE_SLOT", summary="again")
     assert again["already"] and again["handoff_id"] == e["handoff_id"]
+    assert call(c, "list_options", shipment_id="SHP1015")["escalated"]                      # asking again never writes a second hand-off
     assert rows(conn, "SELECT count(*) FROM operational_messages WHERE subject LIKE 'ESCALATION%'")[0][0] == 1
 
 
@@ -270,8 +283,9 @@ def test_loop_limit_hands_over_to_a_human(conn):
 
 def test_a_model_that_tries_to_confirm_without_a_hold_gets_nothing(conn):
     c = ctx_for(conn, "SHP1012")
-    r = call(c, "confirm_option", hold_id="HLD-made-up")
+    r = call(next_turn(c), "confirm_option", shipment_id="SHP1012")
     assert "error" in r and rows(conn, "SELECT 1 FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'") == []
+    assert "error" in call(next_turn(c), "confirm_option", shipment_id="SHP1013")                    # someone else's shipment: not found
 
 
 # ---- auth + API -------------------------------------------------------------------------------------------------------
@@ -382,7 +396,7 @@ def test_a_stated_latest_finish_binds_and_no_slot_means_escalate_not_invent(conn
     r = call(c, "declare_eta", shipment_id="SHP1012", delay_minutes=delay, delay_kind="TOTAL_DELAY")   # no new latest_finish given
     assert r["recorded"]
     o = call(c, "list_options", shipment_id="SHP1012")
-    assert o["options"] == [] and sc.AFTER_LATEST_FINISH in o["no_option_reasons"] and "NO_FEASIBLE_SLOT" in o["instruction"]
+    assert o["options"] == [] and sc.AFTER_LATEST_FINISH in o["no_option_reasons"] and o["escalated"] is True
     # the driver relaxes the limit: options appear
     call(c, "declare_eta", shipment_id="SHP1012", delay_minutes=delay, delay_kind="TOTAL_DELAY", latest_finish="21:00")
     assert call(c, "list_options", shipment_id="SHP1012")["options"]
@@ -409,37 +423,37 @@ def prepared(conn, ship="SHP1012", turn="MSG-T1"):
 
 def test_cannot_confirm_a_hold_made_in_the_same_driver_message(conn):
     c, opts = prepared(conn)
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
-    same = call(c, "confirm_option", hold_id=h["hold_id"])                        # model tries hold + confirm in one turn
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    same = call(c, "confirm_option", shipment_id="SHP1012")                       # model tries hold + confirm in one turn
     assert "error" in same and "NEXT message" in same["error"]
     assert rows(conn, "SELECT 1 FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'") == []
-    assert call(next_turn(c), "confirm_option", hold_id=h["hold_id"])["ok"]       # the driver's next message: allowed
+    assert call(next_turn(c), "confirm_option", shipment_id="SHP1012")["ok"]      # the driver's next message: allowed
 
 
 def test_a_retried_message_cannot_confirm_its_own_hold_either(conn):
     c, opts = prepared(conn, turn="MSG-A")
     c = dataclasses.replace(c, turn_key="wa-77")
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
     retry = dataclasses.replace(c, message_id="MSG-RETRY")                       # same external id, different internal id
-    assert "error" in call(retry, "confirm_option", hold_id=h["hold_id"])
+    assert "error" in call(retry, "confirm_option", shipment_id="SHP1012")
 
 
-def test_only_offered_slots_can_be_held_and_fresh_alternatives_become_offers(conn):
+def test_only_listed_options_can_be_held_and_fresh_alternatives_become_the_new_list(conn):
     c, opts = prepared(conn)
-    never_shown = next(r[0] for r in rows(conn, "SELECT slot_id FROM appointment_slots WHERE slot_id NOT IN (%s) AND dock_id='DOCK-JAI-D2'"
-                                          % ",".join("?" * len(opts)), *[o["option_ref"] for o in opts]))
-    r = call(c, "hold_option", shipment_id="SHP1012", slot_id=never_shown)
-    assert "error" in r and "not offered" in r["error"]
+    r = call(c, "hold_option", shipment_id="SHP1012", option_number=len(opts) + 1)       # a number that was never shown
+    assert "error" in r and "no option number" in r["error"]
+    assert "error" in call(dataclasses.replace(c, message_id="M2"), "hold_option", shipment_id="SHP1012", option_number=5)
     assert rows(conn, "SELECT 1 FROM slot_holds") == []
-    # someone else takes option 0 first; the loser gets alternatives and may hold exactly those
+    # someone else takes option 1 first; the loser gets alternatives, which are now the NEWEST list, and may hold exactly those
     other = ctx_for(conn, "SHP1013", "MSG-B")
     call(other, "declare_eta", shipment_id="SHP1013", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
-    call(other, "list_options", shipment_id="SHP1013")
-    assert call(other, "hold_option", shipment_id="SHP1013", slot_id=opts[0]["option_ref"])["ok"]
-    lost = call(c, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
+    ob = call(other, "list_options", shipment_id="SHP1013")["options"]
+    assert call(other, "hold_option", shipment_id="SHP1013", option_number=number_of(ob, opts[0]))["ok"]
+    lost = call(c, "hold_option", shipment_id="SHP1012", option_number=1)
     assert lost["reason"] == sc.SLOT_TAKEN and lost["alternatives"]
-    assert call(dataclasses.replace(c, message_id="MSG-T9"), "hold_option", shipment_id="SHP1012",
-                slot_id=lost["alternatives"][0]["option_ref"])["ok"]
+    taken = lost["alternatives"][0]
+    again = call(dataclasses.replace(c, message_id="MSG-T9"), "hold_option", shipment_id="SHP1012", option_number=taken["number"])
+    assert again["ok"] and (again["option"]["dock"], again["option"]["start"][:16]) == (taken["dock"], taken["start"][:16])
 
 
 class Boom:
@@ -481,19 +495,20 @@ def test_hold_key_follows_the_clients_message_id_so_a_resend_replays_the_hold(co
     c, opts = prepared(conn)
     c1 = dataclasses.replace(c, message_id="MSG-1", turn_key="wa-5")
     c2 = dataclasses.replace(c, message_id="MSG-2", turn_key="wa-5")           # the same client message, processed again
-    h1 = call(c1, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
-    h2 = call(c2, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
-    assert h1["ok"] and h2["ok"] and h2["replayed"] and h1["hold_id"] == h2["hold_id"]
+    h1 = call(c1, "hold_option", shipment_id="SHP1012", option_number=1)
+    h2 = call(c2, "hold_option", shipment_id="SHP1012", option_number=1)
+    assert h1["ok"] and h2["ok"] and h2["replayed"] and rows(conn, "SELECT count(*) FROM slot_holds")[0][0] == 1
 
 
 def test_replayed_confirm_repairs_a_lost_warehouse_request_once(conn):
     c, opts = prepared(conn)
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
-    r = call(next_turn(c), "confirm_option", hold_id=h["hold_id"])
-    conn.execute("DELETE FROM operational_messages WHERE appointment_id=?", (r["appointment_id"],))   # simulate a crash before the email
-    call(next_turn(c, 3), "confirm_option", hold_id=h["hold_id"])
-    call(next_turn(c, 4), "confirm_option", hold_id=h["hold_id"])
-    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE appointment_id=?", r["appointment_id"])[0][0] == 1
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    call(next_turn(c), "confirm_option", shipment_id="SHP1012")
+    appt = appointment_of(conn, "SHP1012")
+    conn.execute("DELETE FROM operational_messages WHERE appointment_id=?", (appt,))   # simulate a crash before the email
+    call(next_turn(c, 3), "confirm_option", shipment_id="SHP1012")
+    call(next_turn(c, 4), "confirm_option", shipment_id="SHP1012")
+    assert rows(conn, "SELECT count(*) FROM operational_messages WHERE appointment_id=?", appt)[0][0] == 1
 
 
 def test_trust_order_holds_for_every_driver_update_after_an_ops_override(conn):
@@ -579,12 +594,12 @@ def test_affirmative_guardrail_is_conservative(text, expected):
 
 def test_confirm_is_refused_unless_the_current_message_is_a_clear_yes(conn):
     c, opts = prepared(conn)
-    h = call(c, "hold_option", shipment_id="SHP1012", slot_id=opts[0]["option_ref"])
+    call(c, "hold_option", shipment_id="SHP1012", option_number=1)
     for text in ("hi", "what about 3pm instead?", "no thanks", ""):
-        refused = call(dataclasses.replace(next_turn(c), user_text=text), "confirm_option", hold_id=h["hold_id"])
+        refused = call(dataclasses.replace(next_turn(c), user_text=text), "confirm_option", shipment_id="SHP1012")
         assert "error" in refused and "clear yes" in refused["error"], text
     assert rows(conn, "SELECT 1 FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'") == []
-    assert call(next_turn(c), "confirm_option", hold_id=h["hold_id"])["ok"]
+    assert call(next_turn(c), "confirm_option", shipment_id="SHP1012")["ok"]
 
 
 def test_eta_retries_and_corrections_replace_they_never_stack(conn):
@@ -617,3 +632,207 @@ def test_a_tool_never_runs_inside_a_leaked_transaction(conn):
     assert call(c, "get_my_shipments") == {"error": "temporary problem, please try again"}
     conn.execute("ROLLBACK")
     assert "shipments" in call(c, "get_my_shipments")
+
+
+def test_the_model_never_sees_slot_hold_or_appointment_ids(conn):
+    c, opts = prepared(conn)
+    blob = json.dumps(opts)
+    held = call(c, "hold_option", shipment_id="SHP1012", option_number=1)
+    pending = call(next_turn(c), "confirm_option", shipment_id="SHP1012")
+    ctx = call(c, "get_shipment_context", shipment_id="SHP1012")
+    for result in (blob, json.dumps(held), json.dumps(pending), json.dumps(ctx)):
+        for marker in ("SLOT-", "HLD-", "APT-", "option_ref", "hold_id", "appointment_id"):
+            assert marker not in result, (marker, result[:200])
+
+
+# ---- fixes for the failures found in the FIRST REAL LADDER RUN (evidence/03-failures/ladder-run-1) -------------------------
+import case_state
+import guardrails
+
+
+def test_case_state_gives_the_model_authoritative_facts_every_turn(conn):
+    c = ctx_for(conn, "SHP1013")
+    state = case_state.build(conn, "DRV013", c.thread_id, NOW)
+    assert "Active shipment SHP1013" in state and "about shipment SHP1013" in state and "Always use this exact id" in state
+    call(c, "declare_eta", shipment_id="SHP1013", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="15:00")
+    call(c, "list_options", shipment_id="SHP1013")
+    call(c, "hold_option", shipment_id="SHP1013", option_number=1)
+    s2 = case_state.build(conn, "DRV013", c.thread_id, NOW)
+    assert "latest finish time: 15:00" in s2 and "1. Dock" in s2 and "HELD for this driver until" in s2 and "NOT booked" in s2
+    for marker in ("SLOT-", "HLD-", "APT-", "DRV0", "phone"):
+        assert marker not in s2, marker
+    assert "SHP1012" not in s2                                                       # nothing about another driver
+
+
+def test_two_shipments_and_no_focus_tell_the_model_to_ask_not_guess(conn):
+    c = ctx_for(conn, "SHP1004")
+    state = case_state.build(conn, "DRV004", c.thread_id, NOW)
+    assert "SHP1004" in state and "SHP1020" in state and "NOT said which one" in state and "about shipment" not in state
+
+
+def test_the_state_reaches_the_model_on_every_turn_so_ids_need_no_memory(conn):
+    fake = FakeLLM([AssistantTurn(text="Which shipment?"), AssistantTurn(text="ok")])
+    service.handle_chat(conn, fake, "DRV004", "late 45 minutes", NOW, "wa-s1")
+    first = fake.calls[0]
+    assert first[1]["role"] == "system" and "CASE STATE" in first[1]["content"] and "SHP1020" in first[1]["content"]
+
+
+def test_a_stated_time_only_counts_if_the_driver_actually_said_it(conn):
+    """Real failure (L4): the model copied the ETA on file as 'stated' next to the driver's delay, and the copy silently won."""
+    plan = sc._dt(rows(conn, "SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1012'")[0][0])
+    c = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="About an hour late. I need to finish unloading by 9 pm.")
+    r = call(c, "declare_eta", shipment_id="SHP1012", stated_eta="11:10", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
+    assert r["recorded"] and "was ignored" in r["note"]
+    assert sc._dt(r["eta"]) == plan + timedelta(minutes=60)                    # the hour was applied, not the copied 11:10
+    # when the driver really said the time, the stated time wins
+    c2 = dataclasses.replace(ctx_for(conn, "SHP1013"), user_text="I will reach by 6:30 pm, about 90 minutes late")
+    r2 = call(c2, "declare_eta", shipment_id="SHP1013", stated_eta="18:30", delay_minutes=90, delay_kind="TOTAL_DELAY")
+    assert r2["recorded"] and r2["eta"].startswith("2026-08-04T18:30") and "note" not in r2
+
+
+def test_a_finish_time_alone_keeps_the_estimate_and_never_asks_for_the_delay_again(conn):
+    """Real failure (L2): the driver gave only a deadline; the call reset the case to 'needs information' and the assistant re-asked the delay."""
+    c = ctx_for(conn, "SHP1013")
+    first = call(c, "declare_eta", shipment_id="SHP1013", delay_minutes=60, delay_kind="TOTAL_DELAY")
+    assert first["recorded"]
+    only_finish = call(next_turn(c), "declare_eta", shipment_id="SHP1013", latest_finish="15:00")
+    assert only_finish["recorded"] and only_finish["eta"] == first["eta"] and "needs_clarification" not in only_finish
+    assert rows(conn, "SELECT exception_status, latest_acceptable_ts FROM driver_exceptions WHERE thread_id=? AND shipment_id='SHP1013' "
+                      "AND exception_status NOT IN ('ESCALATED','RESOLVED')", c.thread_id)[0][0] == "OPEN"
+    assert call(next_turn(c, 3), "list_options", shipment_id="SHP1013")["options"]          # options are available straight away
+
+
+def test_no_feasible_slot_writes_the_handoff_in_code_not_on_the_models_word(conn):
+    """Real failure (L6): the model said 'I will escalate this to a human' and never called the tool."""
+    c = ctx_for(conn, "SHP1015")
+    call(c, "declare_eta", shipment_id="SHP1015", stated_eta="18:30", latest_finish="21:00", reason="BREAKDOWN")
+    r = call(c, "list_options", shipment_id="SHP1015")                              # the model asks for options and does nothing else
+    assert r["options"] == [] and r["escalated"] is True
+    h = rows(conn, "SELECT exception_status, description FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED'", c.thread_id)
+    assert len(h) == 1 and "NO_FEASIBLE_SLOT" in h[0][1]
+    body = json.loads(rows(conn, "SELECT message_body FROM operational_messages WHERE subject LIKE 'ESCALATION%'")[0][0])
+    assert body["reason_code"] == "NO_FEASIBLE_SLOT" and body["eta"]["time"].startswith("2026-08-04T18:30")
+
+
+@pytest.mark.parametrize("reply,expected", [
+    ("I am sorry, there are no slots. I will escalate this to a human, and someone will contact you shortly.", True),
+    ("The operations team will call you.", True), ("I have passed your case to the operations team.", True),
+    ("A person will follow up with you.", True), ("Someone will get back to you soon.", True),
+    ("Option 1 is Dock D2 at 12:00. Reply YES to confirm.", False), ("You are 60 minutes late. Which deadline do you have?", False),
+    ("I have sent the request. The warehouse will contact you to confirm.", False), ("There is no need to escalate this.", False),
+    ("I will not escalate this unless you ask.", False), ("I'll alert the operations team now.", True),
+    ("I have sent the request to the warehouse. It is not confirmed until they confirm.", False),
+])
+def test_promise_detector(reply, expected):
+    assert guardrails.promises_handoff(reply) is expected
+
+
+def test_a_promise_of_human_follow_up_is_always_backed_by_a_record(conn):
+    """Real failure class: the reply promises a person will follow up but the model never escalated. The system makes it true."""
+    cap_trace = []
+    fake = FakeLLM([AssistantTurn(text="Sorry about that. A person will follow up with you shortly.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I need to talk to someone", NOW, "wa-promise", capture=cap_trace)
+    assert out["status"] == "ok"
+    assert rows(conn, "SELECT count(*) FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED'", out["thread_id"])[0][0] == 1
+    assert cap_trace[-1]["name"] == "escalate_to_human" and cap_trace[-1]["by"] == "guardrail" and cap_trace[-1]["result"]["escalated"]
+    # a reply with no promise creates nothing; a promise that IS backed by a model-made hand-off creates no duplicate
+    quiet = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Which deadline do you have?")]), "DRV013", "late", NOW, "wa-quiet")
+    assert rows(conn, "SELECT count(*) FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED'", quiet["thread_id"])[0][0] == 0
+    backed = FakeLLM([AssistantTurn(tool_calls=(tc("escalate_to_human", 1, shipment_id="SHP1012", reason_code="SAFETY", summary="hurt"),)),
+                      AssistantTurn(text="The operations team will call you now.")])
+    b = service.handle_chat(conn, backed, "DRV012", "I am hurt", NOW + timedelta(minutes=1), "wa-backed")
+    assert rows(conn, "SELECT count(*) FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED'", b["thread_id"])[0][0] == 1
+
+
+def test_the_drivers_broken_appointment_is_surfaced_in_plain_words_dock_event_first(conn):
+    """Real failure (L5): the model reported a weight limit and missed the dock breakdown that actually broke the appointment."""
+    r = call(ctx_for(conn, "SHP1005"), "get_shipment_context", shipment_id="SHP1005")
+    tell = r["must_tell_driver"]
+    assert tell and "Dock D3" in tell[0] and "breakdown" in tell[0] and "09:15" in tell[0] and "13:00" in tell[0]
+    assert any("weight limit" in t for t in tell)
+    assert not any(code in " ".join(tell) for code in ("DOCK_EVENT", "DOCK_WEIGHT_LIMIT", "SLOT-"))
+
+
+def test_a_new_eta_that_breaks_the_current_appointment_is_flagged_for_the_driver(conn):
+    r = call(ctx_for(conn, "SHP1020"), "declare_eta", shipment_id="SHP1020", delay_minutes=45, delay_kind="TOTAL_DELAY")
+    assert r["recorded"] and any("may not work" in t and "cannot reach the dock in time" in t for t in r["must_tell_driver"])
+    assert call(ctx_for(conn, "SHP1012"), "declare_eta", shipment_id="SHP1012", delay_minutes=5, delay_kind="TOTAL_DELAY")["must_tell_driver"] == []
+
+
+def test_a_delay_without_a_kind_means_total_delay_not_a_question(conn):
+    """Real failure (second and third ladder runs): the model called declare_eta(delay_minutes=30) without delay_kind and the driver was
+    asked again for a delay they had just given. 'N minutes late' is a total delay; repair-only must be stated."""
+    plan = sc._dt(rows(conn, "SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1010'")[0][0])
+    r = call(ctx_for(conn, "SHP1010"), "declare_eta", shipment_id="SHP1010", delay_minutes=30, latest_finish="20:00")
+    assert r["recorded"] and sc._dt(r["eta"]) == plan + timedelta(minutes=30) and "needs_clarification" not in r
+    assert tools.DeclareEtaArgs.model_json_schema()["properties"]["delay_kind"]["default"] == "TOTAL_DELAY"
+    rep = call(ctx_for(conn, "SHP1012"), "declare_eta", shipment_id="SHP1012", delay_minutes=90, delay_kind="REPAIR_ONLY")
+    assert rep["recorded"] is False and rep["needs_clarification"] == etamod.CLARIFY_REPAIR          # explicit repair time still asks
+
+
+def test_a_driver_who_is_not_late_cannot_have_an_eta_declared_for_them(conn):
+    """Final-run failure (L1): the model 'declared' the ETA already on file as if the driver had stated it."""
+    before = sc.effective_eta(conn, "SHP1017")
+    n = rows(conn, "SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1017'")[0][0]
+    c = dataclasses.replace(ctx_for(conn, "SHP1017"), user_text="I'm not late yet but what later slots could I get? Don't book anything.")
+    r = call(c, "declare_eta", shipment_id="SHP1017", stated_eta="12:45")                  # a time copied from the ETA on file
+    assert r["recorded"] is False and "ignored" in r["note"] and "needs_clarification" not in r
+    assert rows(conn, "SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1017'")[0][0] == n and sc.effective_eta(conn, "SHP1017") == before   # nothing written
+    assert call(next_turn(c), "list_options", shipment_id="SHP1017").get("blocked") is None                                                         # options are not blocked
+    said = dataclasses.replace(c, user_text="I will be at the gate by 1:15 pm")
+    assert call(said, "declare_eta", shipment_id="SHP1017", stated_eta="13:15")["recorded"]                                                           # a time the driver DID say is kept
+    kept = call(dataclasses.replace(c, user_text="I must finish by 9 pm"), "declare_eta", shipment_id="SHP1017", stated_eta="12:45", latest_finish="21:00")
+    assert kept["recorded"] is False and rows(conn, "SELECT latest_acceptable_ts FROM driver_exceptions WHERE shipment_id='SHP1017' AND exception_status NOT IN ('ESCALATED','RESOLVED') ORDER BY rowid DESC LIMIT 1")[0][0].startswith("2026-08-04T21:00")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("7.30 pm", {19 * 60 + 30}), ("shaam 7 baje", {7 * 60, 19 * 60}), ("7:30 baje", {7 * 60 + 30, 19 * 60 + 30}),
+    ("by noon", {720}), ("at midnight", {0}), ("6:30 pm", {18 * 60 + 30}), ("around 7", set()),
+])
+def test_more_time_forms_are_understood(text, expected):
+    assert guardrails.minutes_in(text) == expected
+
+
+def test_a_dotted_or_hinglish_arrival_is_kept_not_dropped(conn):
+    c = dataclasses.replace(ctx_for(conn, "SHP1013"), user_text="main 7.30 pm tak pahunch jaunga")
+    assert call(c, "declare_eta", shipment_id="SHP1013", stated_eta="19:30")["recorded"] is True
+    c2 = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="saade saat baje")
+    assert call(c2, "declare_eta", shipment_id="SHP1012", stated_eta="19:30")["recorded"] is False            # not understood: asks, never invents
+
+
+def test_a_looser_later_request_lifts_the_do_not_offer_note_after_an_escalation(conn):
+    c = ctx_for(conn, "SHP1015")
+    call(c, "declare_eta", shipment_id="SHP1015", stated_eta="18:30", latest_finish="21:00")
+    call(c, "list_options", shipment_id="SHP1015")                                                         # no slot: hand-off written in code
+    assert "ALREADY been handed" in case_state.build(conn, "DRV015", c.thread_id, NOW)
+    call(next_turn(c), "declare_eta", shipment_id="SHP1015", stated_eta="18:30", latest_finish="23:30")    # the driver relaxes the deadline
+    after = case_state.build(conn, "DRV015", c.thread_id, NOW)
+    assert "ALREADY been handed" not in after and "Open exception status" in after
+
+
+def test_case_state_never_uses_a_thread_shipment_the_driver_does_not_own(conn):
+    c = ctx_for(conn, "SHP1013")
+    conn.execute("UPDATE chat_threads SET shipment_id='SHP1012' WHERE thread_id=?", (c.thread_id,))          # corrupted thread pointing at another driver's shipment
+    state = case_state.build(conn, "DRV013", c.thread_id, NOW)
+    assert "SHP1012" not in state and "about shipment SHP1012" not in state
+
+
+def test_a_failing_span_reports_only_the_error_type_never_the_exception_text(monkeypatch):
+    import tracing
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "ls-test-key")
+    seen = {}
+
+    class R:
+        def end(self, outputs=None, error=None):
+            seen["error"], seen["outputs"] = error, outputs
+
+    @__import__("contextlib").contextmanager
+    def fake(name, run_type, inputs, metadata):
+        yield R()
+        seen["closed_cleanly"] = True
+
+    monkeypatch.setattr(tracing, "_trace", fake)
+    with pytest.raises(ValueError):
+        tracing.span("x", "chain", lambda: (_ for _ in ()).throw(ValueError("driver said call 9876543210")), inputs={})
+    assert seen["error"] == "ValueError" and "9876543210" not in str(seen) and seen["closed_cleanly"]
