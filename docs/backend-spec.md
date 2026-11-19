@@ -23,9 +23,14 @@ shipment; one held appointment per shipment; unique idempotency_key. Showing an 
 right facility -> slot open -> dock active -> dock type matches shipment required_dock_type -> no breakdown/maintenance event
 overlapping the slot -> no active appointment on the slot (expired holds ignored) -> arrival (max(latest ETA, now) + facility
 gate-to-dock minutes, an assumption that varies by facility) <= slot start -> slot ends before facility close and before the
-driver's latest finish -> unload minutes fit the slot (multi-slot unloads are a phase-two limit, say so).
-Reason codes: WRONG_FACILITY, SLOT_BLOCKED, DOCK_UNAVAILABLE, DOCK_TYPE_MISMATCH, DOCK_EVENT, SLOT_TAKEN, TOO_EARLY, AFTER_CLOSE,
-AFTER_LATEST_FINISH, UNLOAD_TOO_LONG. The LLM only turns codes into plain words.
+driver's latest finish -> unload minutes fit the slot. DECISION (changed from the original spec): standard slots are 60 min but
+SHP1005/1009/1014 need 75, so an unload may spill into the next contiguous slot on the same dock if that slot is also free
+(`allow_multi_slot=False` restores single-slot behaviour). A booking is stored on its first slot; the next slot counts as taken
+by spillover. The hold step must still lock correctly (BEGIN IMMEDIATE: check, then insert).
+Reason codes: SHIPMENT_INACTIVE*, WRONG_FACILITY, SLOT_BLOCKED, DOCK_UNAVAILABLE, DOCK_TYPE_MISMATCH, DOCK_WEIGHT_LIMIT*, DOCK_EVENT,
+SLOT_TAKEN, TOO_EARLY, AFTER_LAST_START* (RULE005), UNLOAD_TOO_LONG, AFTER_CLOSE (unload finish vs close), AFTER_LATEST_FINISH.
+(* added beyond the original list.) CAPACITY_REDUCTION events are warnings, not blocks. The LLM only turns codes into plain words.
+Implemented in scheduler.py.
 
 ## Operations
 list_options (ranked, earliest first) | hold_slot (atomic, idempotent by key, releases the shipment's previous hold) |
