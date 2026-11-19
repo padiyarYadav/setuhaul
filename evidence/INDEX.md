@@ -18,5 +18,13 @@ Status: written / screenshot done / on slide.
 | 01-data-audit | 12 | Dock overrun and gate-to-dock (APT1002/APT1004) | written | 12-dock-overrun-and-gate-to-dock.* |
 | 01-data-audit | 13 | Supporting queries (dock status, blocked slots, driver/vehicle/facility, indexes) | written | 13-supporting-claims.* |
 | 02-integrity | 01 | 10 drivers race one slot; same race with protections removed double-books 15/15 | written | 01-mutation-check.md/.txt, 02-integrity-and-capacity-tests.txt |
+| 03-failures | 00 | Ladder harness: method, 6 runs, totals, what the checks missed | written | 00-method-and-totals.md, ladder-run-*/ |
+| 03-failures | 01 | Promised an escalation, never made one (L6) | written | 01-promised-escalation-never-made.md |
+| 03-failures | 02 | Invented ids, no memory between turns (L2, L4, L5) | written | 02-hallucinated-ids-no-memory-between-turns.md |
+| 03-failures | 03 | Copied ETA as 'stated', delay ignored (L4) | written | 03-copied-eta-ignored-the-delay.md |
+| 03-failures | 04 | Our first fix backfired, checks blind to it | written | 04-our-first-fix-made-it-worse.md |
+| 03-failures | 05 | Delay without kind asked again (L3, L4, L5) | written | 05-delay-without-a-kind-asked-again.md |
+| 03-failures | 06 | Broken appointment hidden, human promised (L5) | written | 06-broken-appointment-hidden-and-human-promised.md |
+| 03-failures | 07 | Two smaller state errors found by reading (L2, L1) | written | 07-smaller-state-errors-found-by-reading.md |
 
-Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of that file.
+Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of `audit/findings.md` (audit), `evidence/02-integrity/*.md` and the checklists in each `evidence/03-failures/*.md` (LangSmith traces: before and after).

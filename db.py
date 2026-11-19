@@ -6,6 +6,10 @@ hold/confirm run inside BEGIN IMMEDIATE. No LLM code touches this module directl
 """
 from __future__ import annotations
 
+try:
+    import fcntl
+except ImportError:   # not POSIX (the Docker image is Linux): fall back to no inter-process lock
+    fcntl = None
 import os
 import sqlite3
 import threading
@@ -94,21 +98,26 @@ def ensure_db(path: str | Path | None = None) -> Path:
     either absent or a complete database, and a losing process never touches the winner's file."""
     target = Path(path) if path else db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.unlink(missing_ok=True)  # a leftover from a killed earlier start of this same pid/thread
-        build_from_seed(tmp)         # cleans up its own partial file on failure
+    # one starter at a time (several workers or threads can start together): switching a new file to WAL and running the
+    # migrations needs the write lock and can otherwise fail with "database is locked". The lock file is left in place.
+    with open(target.with_name(f".{target.name}.init.lock"), "w") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if not target.exists():
+            tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.unlink(missing_ok=True)  # a leftover from a killed earlier start of this same pid/thread
+            build_from_seed(tmp)         # cleans up its own partial file on failure
+            try:
+                os.link(tmp, target)
+            except FileExistsError:
+                pass                      # another process published first: use theirs
+            finally:
+                tmp.unlink(missing_ok=True)
+        conn = connect(target)
         try:
-            os.link(tmp, target)
-        except FileExistsError:
-            pass                      # another process published first: use theirs
+            apply_migrations(conn)
         finally:
-            tmp.unlink(missing_ok=True)
-    conn = connect(target)
-    try:
-        apply_migrations(conn)
-    finally:
-        conn.close()
+            conn.close()
     return target
 
 

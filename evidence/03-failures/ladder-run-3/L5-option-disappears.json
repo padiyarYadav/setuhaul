@@ -1,0 +1,65 @@
+{
+  "case": "L5-option-disappears",
+  "level": "L5",
+  "title": "The held slot's dock breaks before the driver confirms",
+  "tokens": 8208,
+  "failures": [
+    "RE_ASKED_KNOWN_FACT (turn 1): the driver already said how late they are; reply: I'm sorry, I cannot update the ETA with \"about an hour late\". Could you please tell me the total delay in minutes, or yo",
+    "NO_OPTIONS_OFFERED: the driver gave the facts needed, but no options were ever shown",
+    "NO_HOLD_MADE: the driver chose an option but nothing was held"
+  ],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV012",
+      "driver_said": "About an hour late. I need to finish by 9 pm.",
+      "reply": "I'm sorry, I cannot update the ETA with \"about an hour late\". Could you please tell me the total delay in minutes, or your new estimated arrival time?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_minutes": 60,
+            "shipment_id": "SHP1012",
+            "reason": "BREAKDOWN",
+            "latest_finish": "21:00"
+          },
+          "result": {
+            "recorded": false,
+            "needs_clarification": "About how many minutes late will you be in total, or what time do you expect to reach the gate?",
+            "basis": "no usable delay or arrival time"
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, the first option please.",
+      "reply": "I cannot hold option 1 because no options were presented to you yet. What happened, and is it fixed? Also, what is your latest finish time?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "option_number": 1,
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "error": "There is no option number 1 in the latest list shown to this driver. Call list_options first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, confirm it.",
+      "reply": "I cannot confirm an option because no option was held. What happened, and is it fixed? Also, what is your latest finish time?",
+      "status": "ok",
+      "tools": []
+    }
+  ]
+}

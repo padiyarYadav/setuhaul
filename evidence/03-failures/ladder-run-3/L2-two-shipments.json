@@ -1,0 +1,82 @@
+{
+  "case": "L2-two-shipments",
+  "level": "L2",
+  "title": "Driver with two shipments does not say which one (DRV004, THR010)",
+  "tokens": 7226,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV004",
+      "driver_said": "Running about 45 minutes late.",
+      "reply": "Which shipment are you referring to, ORD-260804-004 or ORD-260804-020?",
+      "status": "ok",
+      "tools": []
+    },
+    {
+      "driver": "DRV004",
+      "driver_said": "The evening one, SHP1020.",
+      "reply": "Here are some suggestions for SHP1020:\n1. Dock D1, 19:00 to 20:00\n2. Dock D2, 19:00 to 20:00\n3. Dock D3, 19:00 to 20:00\n\nWhich of these suggestions would you like to hold?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "shipment_id": "SHP1020",
+            "delay_minutes": 45,
+            "delay_kind": "TOTAL_DELAY",
+            "reason": "OTHER"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T18:45:00+05:30",
+            "confidence": "MEDIUM",
+            "basis": "plan ETA 2026-08-04T18:00:00+05:30 + 45 min total delay",
+            "latest_finish": null,
+            "must_tell_driver": [
+              "The current slot (Dock D2, 18:00 to 19:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA."
+            ]
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1020"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D1",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D2",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D3",
+                "start": "2026-08-04T19:00:00+05:30",
+                "end": "2026-08-04T20:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T18:45:00+05:30",
+            "eta_confidence": "MEDIUM",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    }
+  ]
+}

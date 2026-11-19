@@ -1,0 +1,50 @@
+{
+  "case": "L5-duplicate-message",
+  "level": "L5",
+  "title": "The messaging service delivers the same delay report twice (THR001/THR009)",
+  "tokens": 3563,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV006",
+      "driver_said": "I'm 90 minutes late in total, tyre problem.",
+      "reply": "The current slot (Dock D4, 10:00 to 11:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA.\n\nWhat is the latest time you can finish unloading?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_minutes": 90,
+            "shipment_id": "SHP1006",
+            "reason": "TRAFFIC",
+            "stated_eta": "11:20",
+            "note": "Tyre problem"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T11:50:00+05:30",
+            "confidence": "MEDIUM",
+            "basis": "plan ETA 2026-08-04T10:20:00+05:30 + 90 min total delay",
+            "latest_finish": null,
+            "must_tell_driver": [
+              "The current slot (Dock D4, 10:00 to 11:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA."
+            ],
+            "note": "stated_eta was ignored: that time is not in the driver's words. The delay minutes were used."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV006",
+      "driver_said": "I'm 90 minutes late in total, tyre problem.",
+      "reply": "The current slot (Dock D4, 10:00 to 11:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA.\n\nWhat is the latest time you can finish unloading?",
+      "status": "duplicate",
+      "tools": []
+    }
+  ]
+}

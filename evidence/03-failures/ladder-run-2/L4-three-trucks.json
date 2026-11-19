@@ -1,0 +1,169 @@
+{
+  "case": "L4-three-trucks",
+  "level": "L4",
+  "title": "Three late trucks chase the same slots (SHP1006, SHP1012, SHP1013)",
+  "tokens": 26282,
+  "failures": [
+    "TOOL_MISUSE (turn 1): declare_eta: invalid arguments"
+  ],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV006",
+      "driver_said": "About an hour late. I need to finish unloading by 9 pm.",
+      "reply": "I cannot use both the stated ETA and the delay minutes. Did you mean you will be an hour late, arriving around 11:20, or that your total delay is one hour?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "reason": "TRAFFIC",
+            "stated_eta": "11:20",
+            "shipment_id": "SHP1006",
+            "delay_minutes": 60,
+            "latest_finish": "21:00"
+          },
+          "result": {
+            "error": "invalid arguments",
+            "fields": [],
+            "problems": [
+              "Value error, give EITHER stated_eta (a time the driver said) OR delay_minutes, never both; never copy the ETA on file as stated_eta"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "About an hour late. I need to finish unloading by 9 pm.",
+      "reply": "I'm sorry, I'm having trouble understanding. Are you saying you will arrive 60 minutes late, or your total delay will be 60 minutes? And what is your estimated arrival time?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "latest_finish": "21:00",
+            "delay_minutes": 60,
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "recorded": false,
+            "needs_clarification": "About how many minutes late will you be in total, or what time do you expect to reach the gate?",
+            "basis": "no usable delay or arrival time"
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV013",
+      "driver_said": "About an hour late. I need to finish unloading by 9 pm.",
+      "reply": "I understand you will be about an hour late. What is your estimated total delay in minutes, or what time do you expect to arrive?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_minutes": 60,
+            "latest_finish": "21:00",
+            "shipment_id": "SHP1013",
+            "approximate": true
+          },
+          "result": {
+            "recorded": false,
+            "needs_clarification": "About how many minutes late will you be in total, or what time do you expect to reach the gate?",
+            "basis": "no usable delay or arrival time"
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV006",
+      "driver_said": "Yes, the first option please.",
+      "reply": "I am sorry, I cannot hold an option for you because I have not offered any options yet.\n\nI need to know if the one hour is the total delay or only repair time, and what is the latest time you can finish unloading.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "shipment_id": "SHP1006",
+            "option_number": 1
+          },
+          "result": {
+            "error": "There is no option number 1 in the latest list shown to this driver. Call list_options first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, the first option please.",
+      "reply": "I'm sorry, I can't hold that option because it's not in the list I offered. Please tell me your estimated arrival time and I will find new options.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "option_number": 1,
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "error": "There is no option number 1 in the latest list shown to this driver. Call list_options first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV013",
+      "driver_said": "Yes, the first option please.",
+      "reply": "I cannot hold option 1 because no options have been listed yet. What is your estimated total delay in minutes, or what time do you expect to arrive?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "option_number": 1,
+            "shipment_id": "SHP1013"
+          },
+          "result": {
+            "error": "There is no option number 1 in the latest list shown to this driver. Call list_options first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV006",
+      "driver_said": "Yes, confirm it.",
+      "reply": "I am sorry, I cannot confirm an option for you because I have not offered any options yet.\n\nI need to know if the one hour is the total delay or only repair time, and what is the latest time you can finish unloading.",
+      "status": "ok",
+      "tools": []
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, confirm it.",
+      "reply": "There is no option held for you to confirm. Please tell me your estimated arrival time and I will find new options.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "confirm_option",
+          "args": {
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "error": "Nothing is held for this shipment. Show options and hold one first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV013",
+      "driver_said": "Yes, confirm it.",
+      "reply": "I cannot confirm an option because no options have been listed yet. What is your estimated total delay in minutes, or what time do you expect to arrive?",
+      "status": "ok",
+      "tools": []
+    }
+  ]
+}

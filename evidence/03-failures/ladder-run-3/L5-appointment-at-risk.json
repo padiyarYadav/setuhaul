@@ -1,0 +1,55 @@
+{
+  "case": "L5-appointment-at-risk",
+  "level": "L5",
+  "title": "Dock breakdown affects a confirmed appointment (SHP1005, DEVT001)",
+  "tokens": 3331,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV005",
+      "driver_said": "What is the status of my appointment? I'm waiting in the yard.",
+      "reply": "Your appointment for SHP1005 at Dock D3 from 09:00 to 10:00 may not be usable. Dock D3 has a breakdown until 13:00, and your load is above that dock's weight limit.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "get_shipment_context",
+          "args": {
+            "shipment_id": "SHP1005"
+          },
+          "result": {
+            "shipment_id": "SHP1005",
+            "status": "WAITING",
+            "priority": "HIGH",
+            "load": "Home appliances",
+            "required_dock_type": "STANDARD",
+            "unload_minutes": 75,
+            "eta": {
+              "time": "2026-08-04T09:05:00+05:30",
+              "source": "DRIVER_DECLARED",
+              "confidence": "HIGH"
+            },
+            "current_appointment": {
+              "status": "CONFIRMED",
+              "dock": "D3",
+              "start": "2026-08-04T09:00:00+05:30",
+              "end": "2026-08-04T10:00:00+05:30",
+              "still_workable_with_current_eta": false,
+              "problem_code": "DOCK_WEIGHT_LIMIT"
+            },
+            "live_hold": null,
+            "latest_finish_stated": null,
+            "must_tell_driver": [
+              "Dock D3 has a breakdown from 09:15 to 13:00, so the current slot (09:00 to 10:00) may not be usable.",
+              "The current slot (Dock D3, 09:00 to 10:00) may not work: the load is above that dock's weight limit."
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

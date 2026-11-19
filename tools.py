@@ -76,8 +76,9 @@ class NoArgs(Args):
 class DeclareEtaArgs(Args):
     shipment_id: str = Field(max_length=40)
     delay_minutes: int | None = Field(None, ge=0, le=1440, description="minutes the driver stated")
-    delay_kind: Literal["TOTAL_DELAY", "REPAIR_ONLY"] | None = Field(
-        None, description="TOTAL_DELAY if the minutes are the total delay to arrival; REPAIR_ONLY if they are only repair time")
+    delay_kind: Literal["TOTAL_DELAY", "REPAIR_ONLY"] = Field(
+        "TOTAL_DELAY", description="Default TOTAL_DELAY ('30 minutes late', 'about an hour late'). Use REPAIR_ONLY only when the driver says the "
+                                   "minutes are just the repair time and driving time comes after")
     stated_eta: str | None = Field(None, max_length=40, description="arrival time the driver gave, ISO or HH:MM")
     approximate: bool = Field(False, description="true if the driver said around/about/maybe")
     reason: Literal["TRAFFIC", "BREAKDOWN", "WEATHER", "LATE_DEPARTURE", "LOADING_DELAY", "ROUTE_ISSUE", "OTHER"] = "OTHER"
@@ -87,11 +88,7 @@ class DeclareEtaArgs(Args):
 
 class HoldArgs(Args):
     shipment_id: str = Field(max_length=40)
-    slot_id: str = Field(max_length=60, description="the option_ref of an option returned by list_options")
-
-
-class HoldRef(Args):
-    hold_id: str = Field(max_length=60)
+    option_number: int = Field(ge=1, le=5, description="the number of an option from the LATEST list_options result shown to the driver")
 
 
 class EscalateArgs(Args):
@@ -156,18 +153,39 @@ def _upsert_exception(ctx: ToolContext, sh, *, status: str, exc_type="DELAY", de
     return eid
 
 
-def _option(o: sc.Option) -> dict:
-    return {"option_ref": o.slot_ids[0], "dock": o.dock_code, "start": o.start.isoformat(), "end": o.end.isoformat(),
+def _option(o: sc.Option, number: int) -> dict:
+    """A numbered, human-facing option. Slot ids stay in code: the model only ever sees the number."""
+    return {"number": number, "dock": o.dock_code, "start": o.start.isoformat(), "end": o.end.isoformat(),
             "note": "; ".join(o.warnings) or None}
 
 
-def _result(r: cap.Result) -> dict:
-    d = {"ok": r.ok, "status": r.status, "reason": r.reason, "replayed": r.replayed, "hold_id": r.hold_id,
-         "appointment_id": r.appointment_id, "expires_at": r.expires_at.isoformat() if r.expires_at else None,
-         "alternatives": [_option(o) for o in r.alternatives]}
+def _slot_view(conn, slot_id: str) -> dict:
+    r = conn.execute("SELECT d.dock_code, s.slot_start_ts, s.slot_end_ts FROM appointment_slots s JOIN docks d ON d.dock_id=s.dock_id "
+                     "WHERE s.slot_id=?", (slot_id,)).fetchone()
+    return {"dock": r["dock_code"], "start": r["slot_start_ts"], "end": r["slot_end_ts"]} if r else {}
+
+
+def _result(r: cap.Result, conn=None) -> dict:
+    """Model-facing result: reason codes, times and numbered alternatives. No slot, hold or appointment ids."""
+    d = {"ok": r.ok, "status": r.status, "reason": r.reason, "replayed": r.replayed,
+         "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+         "alternatives": [_option(o, i + 1) for i, o in enumerate(r.alternatives)]}
+    if r.ok and conn is not None and r.slot_ids:
+        d["option"] = _slot_view(conn, r.slot_ids[0])
     if r.reason not in PRIVATE_DETAIL:
         d["detail"] = r.detail
     return d
+
+
+def _latest_options(ctx: ToolContext, shipment_id: str) -> list[str]:
+    """Slot refs of the LATEST option list shown for this shipment in this thread (fresh alternatives count as a new list)."""
+    entries = [e for e in chat_store.system_entries(ctx.conn, ctx.thread_id, "options_shown") if e.get("shipment") == shipment_id]
+    return entries[-1].get("options", []) if entries else []
+
+
+def _latest_hold(ctx: ToolContext, shipment_id: str):
+    return ctx.conn.execute("SELECT hold_id, hold_status, idempotency_key FROM slot_holds WHERE driver_id=? AND shipment_id=? "
+                            "ORDER BY rowid DESC LIMIT 1", (ctx.driver_id, shipment_id)).fetchone()
 
 
 def _contact(conn, facility_id: str):
@@ -186,18 +204,50 @@ def _queue_message(ctx: ToolContext, shipment_id: str, appointment_id: str | Non
 
 
 # ---- tools -------------------------------------------------------------------------------------------------------------
-def _shown_refs(ctx: ToolContext, shipment_id: str) -> set[str]:
-    """Slot refs this thread has actually offered for this shipment (list_options results and fresh alternatives)."""
-    return {ref for e in chat_store.system_entries(ctx.conn, ctx.thread_id, "options_shown") if e.get("shipment") == shipment_id
-            for ref in e.get("options", [])}
-
-
 def _log_alternatives(ctx: ToolContext, shipment_id: str, r: cap.Result) -> None:
-    """Fresh alternatives returned by a failed hold/confirm are legitimate offers: the model may hold them next."""
+    """Fresh alternatives returned by a failed hold/confirm become the NEWEST option list: their numbers are what the driver sees next."""
     if r.alternatives:
         with _tx(ctx.conn):
             chat_store.system_log(ctx.conn, ctx.thread_id, "options_shown",
                                   {"shipment": shipment_id, "options": [o.slot_ids[0] for o in r.alternatives], "rejected": {}}, ctx.now)
+
+
+REASON_TEXT = {
+    "TOO_EARLY": "the truck cannot reach the dock in time for that slot at the current ETA",
+    "DOCK_EVENT": "the dock has a breakdown or maintenance at that time",
+    "DOCK_UNAVAILABLE": "that dock is not available",
+    "SLOT_BLOCKED": "that slot has been blocked",
+    "DOCK_WEIGHT_LIMIT": "the load is above that dock's weight limit",
+    "DOCK_TYPE_MISMATCH": "that dock does not suit this load",
+    "AFTER_LATEST_FINISH": "unloading would finish after the driver's latest finish time",
+    "AFTER_CLOSE": "unloading would run past the closing time",
+    "AFTER_LAST_START": "that start is after the last allowed start time",
+    "UNLOAD_TOO_LONG": "the following slot needed for the unload is not free",
+}
+
+
+def _hm(ts) -> str:
+    return (sc._dt(ts) if isinstance(ts, str) else ts).strftime("%H:%M")
+
+
+def _appointment_problems(ctx: ToolContext, shipment_id: str) -> list[str]:
+    """Plain sentences about why the driver's CURRENT appointment may not work (dock events first: they matter most), or []."""
+    ap = ctx.conn.execute(
+        "SELECT a.appointment_id, s.slot_id, s.dock_id, s.slot_start_ts, s.slot_end_ts, d.dock_code FROM appointments a "
+        "JOIN appointment_slots s ON s.slot_id=a.slot_id JOIN docks d ON d.dock_id=s.dock_id WHERE a.shipment_id=? AND a.is_current=1 "
+        "AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')", (shipment_id,)).fetchone()
+    if not ap:
+        return []
+    out, s0, s1 = [], sc._dt(ap["slot_start_ts"]), sc._dt(ap["slot_end_ts"])
+    for es, ee, etype in sc._event_intervals(ctx.conn, ap["dock_id"]):
+        if etype in sc.BLOCKING_EVENTS and es < s1 and (ee is None or ee > s0):
+            out.append(f"Dock {ap['dock_code']} has a {etype.lower().replace('_', ' ')} from {_hm(es)} to {_hm(ee) if ee else 'further notice'}, "
+                       f"so the current slot ({_hm(s0)} to {_hm(s1)}) may not be usable.")
+    f = sc.check_feasibility(ctx.conn, shipment_id, ap["slot_id"], ctx.now, ignore_appointment_id=ap["appointment_id"])
+    if not f.ok and f.reason != sc.DOCK_EVENT:
+        out.append(f"The current slot (Dock {ap['dock_code']}, {_hm(s0)} to {_hm(s1)}) may not work: {REASON_TEXT.get(f.reason, f.reason)}.")
+    return out
+
 
 
 def get_my_shipments(ctx: ToolContext, a: NoArgs) -> dict:
@@ -224,7 +274,7 @@ def get_shipment_context(ctx: ToolContext, a: ShipmentArgs) -> dict:
     if appt:
         f = sc.check_feasibility(ctx.conn, a.shipment_id, appt["slot_id"], ctx.now, ignore_appointment_id=appt["appointment_id"])
         appointment = {"status": appt["appointment_status"], "dock": appt["dock_code"], "start": appt["slot_start_ts"],
-                       "end": appt["slot_end_ts"], "still_workable_with_current_eta": f.ok, "problem_code": f.reason}
+                       "end": appt["slot_end_ts"], "still_workable_with_current_eta": f.ok, "problem_code": f.reason}   # code kept for evals; must_tell_driver has the words
     hold = ctx.conn.execute("SELECT hold_id, hold_expires_at FROM slot_holds WHERE shipment_id=? AND driver_id=? AND hold_status='HELD' "
                             "AND hold_expires_at>?", (a.shipment_id, ctx.driver_id, db.iso(ctx.now))).fetchone()
     with _tx(ctx.conn):
@@ -233,13 +283,22 @@ def get_shipment_context(ctx: ToolContext, a: ShipmentArgs) -> dict:
             "load": "temperature-controlled" if sh["temperature_control_required"] else sh["product_category"],
             "required_dock_type": sh["required_dock_type"], "unload_minutes": sh["expected_unload_min"],
             "eta": {"time": e.isoformat(), "source": src, "confidence": conf}, "current_appointment": appointment,
-            "live_hold": {"hold_id": hold["hold_id"], "expires_at": hold["hold_expires_at"]} if hold else None,
-            "latest_finish_stated": (lf.isoformat() if (lf := _latest_finish(ctx, a.shipment_id)) else None)}
+            "live_hold": {"expires_at": hold["hold_expires_at"]} if hold else None,
+            "latest_finish_stated": (lf.isoformat() if (lf := _latest_finish(ctx, a.shipment_id)) else None),
+            "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
 
 
 def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
     sh = _own(ctx, a.shipment_id)
     stated, finish = _parse_dt(a.stated_eta, ctx.now), _parse_dt(a.latest_finish, ctx.now)
+    ignored_stated = False
+    if stated is not None and (a.delay_minutes is not None or ctx.user_text.strip()):
+        # Found in the real ladder runs: the model passed BOTH the delay the driver said AND a 'stated' arrival time it had copied from the ETA
+        # on file, and the copy silently won ('about an hour late' was ignored). A stated time only counts if it is in the driver's own words.
+        # Only the CURRENT message counts: older messages (including the seeded history, which already contains the ETA on file) are exactly
+        # where the copied value came from.
+        if stated.hour * 60 + stated.minute not in guardrails.minutes_in(ctx.user_text):
+            stated, ignored_stated = None, True
     exc_type = {"BREAKDOWN": "BREAKDOWN", "TRAFFIC": "TRAFFIC", "WEATHER": "WEATHER"}.get(a.reason, "DELAY")
     fin_ts = db.iso(finish) if finish else None
     with _tx(ctx.conn):   # read-modify-write as one unit: two concurrent requests cannot create duplicate rows
@@ -247,6 +306,24 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
         est = etamod.revise_eta(plan, ctx.now, delay_minutes=a.delay_minutes, delay_kind=a.delay_kind, stated_eta=stated,
                                 approximate=a.approximate)
         chat_store.set_thread(ctx.conn, ctx.thread_id, shipment_id=a.shipment_id, intent="REPORT_DELAY")
+        prior = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
+        if est.eta is None and ignored_stated and a.delay_minutes is None:
+            # Found in the final run (L1): a driver who is NOT late only asked about slots, and the model 'declared' the ETA already on file
+            # as if the driver had stated it, silently upgrading a low-confidence estimate to a driver-declared one. Nothing is recorded,
+            # nothing blocks: the ETA on file stays and options remain available. A deadline the driver gave is still kept.
+            if finish is not None:
+                _upsert_exception(ctx, sh, status=(prior["exception_status"] if prior else "OPEN"), exc_type=exc_type, latest_finish=fin_ts,
+                                  description=(a.note or "driver gave a finish time"))
+            return {"recorded": False, "note": "stated_eta was ignored: that time is not in the driver's own words. The ETA on file is unchanged. "
+                                               "Only record an ETA when the driver says how late they are or when they will arrive.",
+                    "eta_on_file": sc.effective_eta(ctx.conn, a.shipment_id)[0].isoformat()}
+        if est.eta is None and finish is not None and prior is not None and prior["declared_eta_ts"] and not ignored_stated \
+                and a.delay_minutes is None:
+            # Found in the real run (L2): the driver only gave a finish time, and the call used to reset the case to 'needs information',
+            # so the assistant asked again for a delay the driver had already given. Keep the ETA on record, just add the deadline.
+            _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, latest_finish=fin_ts, description=(a.note or prior["description"]))
+            return {"recorded": True, "eta": sc._dt(prior["declared_eta_ts"]).isoformat(), "confidence": "kept", "basis": "kept the earlier estimate; added the finish time",
+                    "latest_finish": finish.isoformat(), "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
         if est.eta is None:  # nothing to record yet: ask the driver
             _upsert_exception(ctx, sh, status="NEEDS_INFORMATION", exc_type=exc_type, delay_min=a.delay_minutes, latest_finish=fin_ts,
                               description=(a.note or est.basis))
@@ -277,8 +354,11 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                  a.reason, (a.note or est.basis)[:200], db.iso(stamp)))
         _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=a.delay_minutes, declared_eta=db.iso(est.eta),
                           latest_finish=fin_ts, description=(a.note or est.basis))
-    return {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis,
-            "latest_finish": finish.isoformat() if finish else None}
+    out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis,
+           "latest_finish": finish.isoformat() if finish else None, "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
+    if ignored_stated:
+        out["note"] = "stated_eta was ignored: that time is not in the driver's words. The delay minutes were used."
+    return out
 
 
 def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
@@ -287,69 +367,83 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
     if exc and exc["exception_status"] == "NEEDS_INFORMATION":
         return {"options": [], "blocked": "A clear delay or arrival time is still needed before options can be shown."}
     res = sc.list_options(ctx.conn, a.shipment_id, ctx.now, latest_finish=_latest_finish(ctx, a.shipment_id), limit=3)
-    options = [_option(o) for o in res.options]
+    options = [_option(o, i + 1) for i, o in enumerate(res.options)]
     with _tx(ctx.conn):
         chat_store.system_log(ctx.conn, ctx.thread_id, "options_shown",
-                              {"shipment": a.shipment_id, "options": [o["option_ref"] for o in options],
+                              {"shipment": a.shipment_id, "options": [o.slot_ids[0] for o in res.options],
                                "rejected": dict(res.rejected) if not options else {}}, ctx.now)
         if options and exc:
             _upsert_exception(ctx, sh, status="SLOT_OPTIONS_SHARED")
     out = {"options": options, "eta_used": res.eta.isoformat() if res.eta else None, "eta_confidence": res.eta_confidence,
            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."}
     if not options:
+        # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
+        # when no feasible slot exists the hand-off is written here, and the model only relays it.
+        top = ", ".join(f"{k} x{v}" for k, v in sorted(res.rejected.items(), key=lambda kv: -kv[1])[:4])
+        h = _do_escalate(ctx, a.shipment_id, "NO_FEASIBLE_SLOT",
+                         f"No feasible slot for shipment {a.shipment_id} with ETA {_hm(res.eta)} (reasons: {top}).")
         out["no_option_reasons"] = dict(res.rejected)
-        out["instruction"] = "No feasible slot exists. Do not invent one: call escalate_to_human with reason_code NO_FEASIBLE_SLOT."
+        out["escalated"] = True
+        out["message_for_driver"] = h["message_for_driver"]
+        out["instruction"] = ("No feasible slot exists and the case has ALREADY been handed to the operations team. Tell the driver plainly "
+                              "that no safe slot is available and that a person will follow up. Do not offer or invent other slots.")
     return out
 
 
 def hold_option(ctx: ToolContext, a: HoldArgs) -> dict:
     _own(ctx, a.shipment_id)
-    if a.slot_id not in _shown_refs(ctx, a.shipment_id):   # only what list_options (or a fresh alternative) actually offered
-        raise ToolError("That slot was not offered to this driver. Call list_options and only hold one of its option_refs.")
-    key = f"{ctx.turn}:{a.shipment_id}:{a.slot_id}"          # derived here from the driver's turn, never chosen by the model
-    r = cap.hold_slot(ctx.conn, ctx.driver_id, a.shipment_id, a.slot_id, ctx.now, key, latest_finish=_latest_finish(ctx, a.shipment_id))
+    refs = _latest_options(ctx, a.shipment_id)       # only what list_options (or a fresh alternative) actually offered, resolved in code
+    if not 1 <= a.option_number <= len(refs):
+        raise ToolError(f"There is no option number {a.option_number} in the latest list shown to this driver. Call list_options first.")
+    slot_id = refs[a.option_number - 1]
+    key = f"{ctx.turn}:{a.shipment_id}:{slot_id}"    # derived here from the driver's turn, never chosen by the model
+    r = cap.hold_slot(ctx.conn, ctx.driver_id, a.shipment_id, slot_id, ctx.now, key, latest_finish=_latest_finish(ctx, a.shipment_id))
     with _tx(ctx.conn):
-        chat_store.system_log(ctx.conn, ctx.thread_id, "hold_result", {"shipment": a.shipment_id, "slot": a.slot_id, "ok": r.ok,
+        chat_store.system_log(ctx.conn, ctx.thread_id, "hold_result", {"shipment": a.shipment_id, "slot": slot_id, "ok": r.ok,
                                                                          "reason": r.reason, "hold_id": r.hold_id}, ctx.now)
     _log_alternatives(ctx, a.shipment_id, r)
-    out = _result(r)
+    out = _result(r, ctx.conn)
     if r.ok:
         out["next"] = "Held for a few minutes. Ask the driver to confirm. You cannot confirm in this same message."
     return out
 
 
-def confirm_option(ctx: ToolContext, a: HoldRef) -> dict:
-    h = ctx.conn.execute("SELECT shipment_id, idempotency_key FROM slot_holds WHERE hold_id=? AND driver_id=?",
-                         (a.hold_id, ctx.driver_id)).fetchone()
+def confirm_option(ctx: ToolContext, a: ShipmentArgs) -> dict:
+    _own(ctx, a.shipment_id)
+    h = _latest_hold(ctx, a.shipment_id)
     if h is None:
-        raise ToolError("I can't find that hold on your account.")
+        raise ToolError("Nothing is held for this shipment. Show options and hold one first.")
     if h["idempotency_key"].rsplit(":", 2)[0] == ctx.turn:   # enforced in code: the hold needs an earlier driver turn
         raise ToolError("This hold was made in the driver's current message. Show it to the driver and wait for a clear yes in "
                         "their NEXT message before confirming.")
     if not guardrails.is_affirmative(ctx.user_text):   # code, not prompt: a booking request needs a clear yes in THIS message
         raise ToolError("The driver's latest message is not a clear yes. Ask them plainly to confirm (for example 'Reply YES to "
                         "confirm'), and only call confirm_option after they do.")
-    r = cap.confirm_hold(ctx.conn, ctx.driver_id, a.hold_id, ctx.now, latest_finish=_latest_finish(ctx, h["shipment_id"]))
-    out = _result(r)
+    r = cap.confirm_hold(ctx.conn, ctx.driver_id, h["hold_id"], ctx.now, latest_finish=_latest_finish(ctx, a.shipment_id))
+    out = _result(r, ctx.conn)
     if r.ok:
         with _tx(ctx.conn):   # idempotent: also repairs a missing request if an earlier attempt crashed after the commit
-            sh = ctx.conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (h["shipment_id"],)).fetchone()
+            sh = ctx.conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (a.shipment_id,)).fetchone()
             if not ctx.conn.execute("SELECT 1 FROM operational_messages WHERE appointment_id=? AND channel='EMAIL'",
                                     (r.appointment_id,)).fetchone():
                 c = _contact(ctx.conn, sh["destination_facility_id"])
-                _queue_message(ctx, h["shipment_id"], r.appointment_id, "EMAIL", c["email"] if c else FALLBACK_OPS,
+                _queue_message(ctx, a.shipment_id, r.appointment_id, "EMAIL", c["email"] if c else FALLBACK_OPS,
                                f"Slot request {r.appointment_id} awaiting your confirmation",
-                               f"Driver requested a new slot for shipment {h['shipment_id']}. Please confirm or reject appointment {r.appointment_id}.")
+                               f"Driver requested a new slot for shipment {a.shipment_id}. Please confirm or reject appointment {r.appointment_id}.")
             _upsert_exception(ctx, sh, status="WAITING_CONFIRMATION")
             chat_store.set_thread(ctx.conn, ctx.thread_id, status="WAITING_FOR_WAREHOUSE")
         out["next"] = "The request is sent to the warehouse. It is NOT confirmed until the warehouse confirms."
     else:
-        _log_alternatives(ctx, h["shipment_id"], r)
+        _log_alternatives(ctx, a.shipment_id, r)
     return out
 
 
-def cancel_hold(ctx: ToolContext, a: HoldRef) -> dict:
-    return _result(cap.release_hold(ctx.conn, ctx.driver_id, a.hold_id, ctx.now))
+def cancel_hold(ctx: ToolContext, a: ShipmentArgs) -> dict:
+    _own(ctx, a.shipment_id)
+    h = _latest_hold(ctx, a.shipment_id)
+    if h is None or h["hold_status"] != "HELD":
+        return {"ok": True, "status": "NOTHING_HELD"}
+    return _result(cap.release_hold(ctx.conn, ctx.driver_id, h["hold_id"], ctx.now))
 
 
 NEXT_STEP = {
@@ -369,6 +463,12 @@ def _clean(text: str) -> str:
 
 
 def escalate_to_human(ctx: ToolContext, a: EscalateArgs) -> dict:
+    return _do_escalate(ctx, a.shipment_id, a.reason_code, a.summary)
+
+
+def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, raw_summary: str) -> dict:
+    """The one place a hand-off is written (called by the tool, by list_options when no slot exists, and by the promise guardrail)."""
+    a = EscalateArgs(shipment_id=shipment_id, reason_code=reason_code, summary=raw_summary[:500])
     sh = _own(ctx, a.shipment_id) if a.shipment_id else None
     summary = _clean(a.summary)
     with _tx(ctx.conn):   # one case, one hand-off, even if two requests escalate at once
@@ -428,9 +528,9 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("get_shipment_context", "Facts for ONE of the driver's shipments: ETA with source, current appointment and whether it is still workable, any live hold.", ShipmentArgs, get_shipment_context),
     Tool("declare_eta", "Record what the driver said about their delay or arrival. Use delay_kind=REPAIR_ONLY if the minutes are only repair time.", DeclareEtaArgs, declare_eta),
     Tool("list_options", "Suggest up to 3 feasible later slots. Suggestions only: nothing is reserved. Never state a slot that this did not return.", ShipmentArgs, list_options),
-    Tool("hold_option", "Reserve a suggested slot for a few minutes while the driver decides. Use the option_ref from list_options.", HoldArgs, hold_option),
-    Tool("confirm_option", "Only after the driver has clearly said yes to a held option: request it. The warehouse still has to confirm.", HoldRef, confirm_option),
-    Tool("cancel_hold", "Release a held option the driver does not want.", HoldRef, cancel_hold),
+    Tool("hold_option", "Reserve one of the options you just showed (by its number in the latest list_options result) for a few minutes while the driver decides.", HoldArgs, hold_option),
+    Tool("confirm_option", "Only after the driver has clearly said yes (in their message after the hold) to the option held for this shipment: request it. The warehouse still has to confirm.", ShipmentArgs, confirm_option),
+    Tool("cancel_hold", "Release the option held for this shipment when the driver does not want it.", ShipmentArgs, cancel_hold),
     Tool("escalate_to_human", "Hand the case to operations when no safe answer exists (no slot, safety, contradictory data, penalty, ambiguous shipment).", EscalateArgs, escalate_to_human),
 )}
 
@@ -450,7 +550,8 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict) -> dict:
         args = tool.model.model_validate(raw_args or {})
         return tool.fn(ctx, args)
     except ValidationError as e:
-        return {"error": "invalid arguments", "fields": sorted({str(err["loc"][0]) for err in e.errors() if err["loc"]})}
+        return {"error": "invalid arguments", "fields": sorted({str(err["loc"][0]) for err in e.errors() if err["loc"]}),
+                "problems": [str(err["msg"])[:160] for err in e.errors()][:3]}
     except ToolError as e:
         return {"error": str(e)}
     except Exception as e:  # noqa: BLE001 - a tool bug or database error must not crash the turn or leak internals to the model

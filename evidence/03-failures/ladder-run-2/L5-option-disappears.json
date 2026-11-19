@@ -1,0 +1,71 @@
+{
+  "case": "L5-option-disappears",
+  "level": "L5",
+  "title": "The held slot's dock breaks before the driver confirms",
+  "tokens": 9889,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV012",
+      "driver_said": "About an hour late. I need to finish by 9 pm.",
+      "reply": "I understand you had a repair.\n\nAbout how many minutes late will you be in total, or what time do you expect to reach the gate?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "shipment_id": "SHP1012",
+            "latest_finish": "21:00",
+            "delay_minutes": 60,
+            "reason": "BREAKDOWN"
+          },
+          "result": {
+            "recorded": false,
+            "needs_clarification": "About how many minutes late will you be in total, or what time do you expect to reach the gate?",
+            "basis": "no usable delay or arrival time"
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, the first option please.",
+      "reply": "I am sorry, but I do not have any options to offer right now. Please tell me your estimated arrival time or total delay, and I can look for new options.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "shipment_id": "SHP1012",
+            "option_number": 1
+          },
+          "result": {
+            "error": "There is no option number 1 in the latest list shown to this driver. Call list_options first."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, confirm it.",
+      "reply": "There is no slot held for you to confirm. Please tell me your estimated arrival time or total delay, and I can look for options.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "confirm_option",
+          "args": {
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "error": "Nothing is held for this shipment. Show options and hold one first."
+          }
+        }
+      ]
+    }
+  ]
+}

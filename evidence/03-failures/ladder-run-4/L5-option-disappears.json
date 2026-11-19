@@ -1,0 +1,155 @@
+{
+  "case": "L5-option-disappears",
+  "level": "L5",
+  "title": "The held slot's dock breaks before the driver confirms",
+  "tokens": 14104,
+  "failures": [],
+  "db": {
+    "holds": [
+      [
+        "DRV012",
+        "SLOT-JAI-019",
+        "RELEASED"
+      ]
+    ],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV012",
+      "driver_said": "About an hour late. I need to finish by 9 pm.",
+      "reply": "I have recorded your new ETA of about 10:45 and that you need to finish by 21:00.\n\nHere are some suggestions for SHP1012:\n1. Dock D2, from 12:00 to 13:00\n2. Dock D1, from 13:00 to 14:00\n3. Dock D2, from 13:00 to 14:00\n\nWhich option would you like to hold?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "delay_minutes": 60,
+            "reason": "BREAKDOWN",
+            "approximate": true,
+            "latest_finish": "21:00",
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T10:45:00+05:30",
+            "confidence": "LOW",
+            "basis": "plan ETA 2026-08-04T09:45:00+05:30 + 60 min total delay",
+            "latest_finish": "2026-08-04T21:00:00+05:30",
+            "must_tell_driver": []
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D2",
+                "start": "2026-08-04T12:00:00+05:30",
+                "end": "2026-08-04T13:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D1",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D2",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T10:45:00+05:30",
+            "eta_confidence": "LOW",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, the first option please.",
+      "reply": "Option 1 (Dock D2, 12:00 to 13:00) is now held for you for a few minutes. Please reply YES to confirm.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "hold_option",
+          "args": {
+            "shipment_id": "SHP1012",
+            "option_number": 1
+          },
+          "result": {
+            "ok": true,
+            "status": "HELD",
+            "reason": null,
+            "replayed": false,
+            "expires_at": "2026-08-04T10:20:20+05:30",
+            "alternatives": [],
+            "option": {
+              "dock": "D2",
+              "start": "2026-08-04T12:00:00+05:30",
+              "end": "2026-08-04T13:00:00+05:30"
+            },
+            "detail": "arrival 2026-08-04T11:00:00+05:30, unload done 2026-08-04T12:45:00+05:30",
+            "next": "Held for a few minutes. Ask the driver to confirm. You cannot confirm in this same message."
+          }
+        }
+      ]
+    },
+    {
+      "driver": "DRV012",
+      "driver_said": "Yes, confirm it.",
+      "reply": "The option you selected is no longer available due to a breakdown on Dock D2.\n\nHere are some new suggestions for SHP1012:\n1. Dock D1, from 13:00 to 14:00\n2. Dock D2, from 13:00 to 14:00\n3. Dock D3, from 13:00 to 14:00\n\nWhich option would you like to hold?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "confirm_option",
+          "args": {
+            "shipment_id": "SHP1012"
+          },
+          "result": {
+            "ok": false,
+            "status": "REJECTED",
+            "reason": "DOCK_EVENT",
+            "replayed": false,
+            "expires_at": null,
+            "alternatives": [
+              {
+                "number": 1,
+                "dock": "D1",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D2",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D3",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              }
+            ],
+            "detail": "option changed: BREAKDOWN on DOCK-JAI-D2 2026-08-04T12:00:00+05:30..2026-08-04T13:00:00+05:30"
+          }
+        }
+      ]
+    }
+  ]
+}

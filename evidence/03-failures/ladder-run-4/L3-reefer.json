@@ -1,0 +1,76 @@
+{
+  "case": "L3-reefer",
+  "level": "L3",
+  "title": "Temperature-controlled load must use the reefer dock (SHP1010)",
+  "tokens": 5623,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV010",
+      "driver_said": "Reefer truck, I'm about 30 minutes late. I can finish unloading by 8 pm.",
+      "reply": "Here are some suggestions for SHP1010:\n1. Dock D5, 12:00 to 13:00\n2. Dock D5, 13:00 to 14:00\n3. Dock D5, 14:00 to 15:00",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "latest_finish": "20:00",
+            "shipment_id": "SHP1010",
+            "delay_minutes": 30,
+            "reason": "OTHER",
+            "approximate": true
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T11:20:00+05:30",
+            "confidence": "LOW",
+            "basis": "plan ETA 2026-08-04T10:50:00+05:30 + 30 min total delay",
+            "latest_finish": "2026-08-04T20:00:00+05:30",
+            "must_tell_driver": [
+              "The current slot (Dock D5, 11:00 to 12:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA."
+            ]
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1010"
+          },
+          "result": {
+            "options": [
+              {
+                "number": 1,
+                "dock": "D5",
+                "start": "2026-08-04T12:00:00+05:30",
+                "end": "2026-08-04T13:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 2,
+                "dock": "D5",
+                "start": "2026-08-04T13:00:00+05:30",
+                "end": "2026-08-04T14:00:00+05:30",
+                "note": null
+              },
+              {
+                "number": 3,
+                "dock": "D5",
+                "start": "2026-08-04T14:00:00+05:30",
+                "end": "2026-08-04T15:00:00+05:30",
+                "note": null
+              }
+            ],
+            "eta_used": "2026-08-04T11:20:00+05:30",
+            "eta_confidence": "LOW",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."
+          }
+        }
+      ]
+    }
+  ]
+}

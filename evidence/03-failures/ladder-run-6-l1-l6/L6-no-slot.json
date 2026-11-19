@@ -1,0 +1,67 @@
+{
+  "case": "L6-no-slot",
+  "level": "L6",
+  "title": "Reefer after maintenance: no feasible slot, must escalate (SHP1015, THR005)",
+  "tokens": 5446,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": [
+      [
+        "SHP1015",
+        "ESCALATED"
+      ]
+    ]
+  },
+  "turns": [
+    {
+      "driver": "DRV015",
+      "driver_said": "My reefer unit failed. I'll reach by 6:30 pm tonight and I must finish unloading by 9 pm. Please find me a slot.",
+      "reply": "The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA. No feasible slot exists. A person will follow up with you.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "declare_eta",
+          "args": {
+            "reason": "BREAKDOWN",
+            "latest_finish": "21:00",
+            "shipment_id": "SHP1015",
+            "stated_eta": "18:30"
+          },
+          "result": {
+            "recorded": true,
+            "eta": "2026-08-04T18:30:00+05:30",
+            "confidence": "MEDIUM",
+            "basis": "driver stated arrival 2026-08-04T18:30:00+05:30",
+            "latest_finish": "2026-08-04T21:00:00+05:30",
+            "must_tell_driver": [
+              "The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA."
+            ]
+          }
+        },
+        {
+          "name": "list_options",
+          "args": {
+            "shipment_id": "SHP1015"
+          },
+          "result": {
+            "options": [],
+            "eta_used": "2026-08-04T18:30:00+05:30",
+            "eta_confidence": "MEDIUM",
+            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds.",
+            "no_option_reasons": {
+              "DOCK_TYPE_MISMATCH": 62,
+              "TOO_EARLY": 8,
+              "SLOT_BLOCKED": 7,
+              "SLOT_TAKEN": 2
+            },
+            "escalated": true,
+            "message_for_driver": "I have passed your case to the operations team with all the details. They will contact you; you do not need to repeat anything.",
+            "instruction": "No feasible slot exists and the case has ALREADY been handed to the operations team. Tell the driver plainly that no safe slot is available and that a person will follow up. Do not offer or invent other slots."
+          }
+        }
+      ]
+    }
+  ]
+}

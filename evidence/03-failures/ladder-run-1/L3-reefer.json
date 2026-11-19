@@ -1,0 +1,40 @@
+{
+  "case": "L3-reefer",
+  "level": "L3",
+  "title": "Temperature-controlled load must use the reefer dock (SHP1010)",
+  "tokens": 2644,
+  "failures": [],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV010",
+      "driver_said": "Reefer truck, I'm about 30 minutes late. I can finish unloading by 8 pm.",
+      "reply": "What happened? Is it fixed?",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "get_my_shipments",
+          "args": {},
+          "result": {
+            "shipments": [
+              {
+                "shipment_id": "SHP1010",
+                "status": "IN_TRANSIT",
+                "destination": "SetuHaul Jaipur Distribution Centre",
+                "priority": "HIGH",
+                "eta": "2026-08-04T10:55:00+05:30",
+                "eta_source": "ORIGINAL_PLAN",
+                "eta_confidence": "HIGH"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    }
+  ]
+}
