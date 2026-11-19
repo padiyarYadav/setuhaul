@@ -19,7 +19,8 @@ def client(tmp_path, monkeypatch):
 def test_health_ok_on_a_fresh_volume(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "version": "0.1.0", "database": "ok"}
+    import api
+    assert r.json() == {"status": "ok", "version": api.VERSION, "database": "ok"}
 
 
 def test_health_exposes_exactly_status_version_database(client):

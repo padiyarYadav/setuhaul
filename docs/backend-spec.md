@@ -43,7 +43,7 @@ confirm (re-check feasibility, fails if expired, swaps old appointment to resche
 expire_holds | request_warehouse_confirmation | escalate.
 
 ## ETA rule (decision 3)
-Separate repair time from total arrival delay (ask if unclear). revised_eta = max(plan, driver declaration) + stated delay.
+Separate repair time from total arrival delay (ask if unclear). revised_eta = PLAN ETA + stated total delay (never earlier than now); a stated arrival time replaces it. Measured against the plan so a retry or a correction replaces the earlier figure and delays never stack (decided in code review).
 Store source and confidence; define and justify a source-trust order (driver declaration, warehouse estimate, gate check-in,
 ops override). Show the rule applied to two messages. No GPS exists.
 

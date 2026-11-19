@@ -1,0 +1,96 @@
+"""Conversation memory and audit log on the supplied chat_threads / chat_messages tables (no schema change).
+Duplicate or replayed driver messages are detected by external_message_id inside one BEGIN IMMEDIATE transaction."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime
+
+import db
+
+LIVE = ("OPEN", "WAITING_FOR_DRIVER", "WAITING_FOR_WAREHOUSE")
+
+
+def _ts(dt: datetime) -> str:
+    return db.iso(dt)
+
+
+def _open_thread_tx(conn: sqlite3.Connection, driver_id: str, now: datetime) -> str:
+    """The driver's live thread (seeded history is continued), or a new one. Caller owns the transaction."""
+    r = conn.execute(f"SELECT thread_id FROM chat_threads WHERE driver_id=? AND thread_status IN ({','.join('?' * len(LIVE))}) "
+                     "ORDER BY opened_at DESC, rowid DESC LIMIT 1", (driver_id, *LIVE)).fetchone()
+    if r:
+        return r["thread_id"]
+    tid = f"THR-{uuid.uuid4().hex[:10]}"
+    conn.execute("INSERT INTO chat_threads(thread_id,driver_id,shipment_id,opened_at,thread_status,thread_intent) "
+                 "VALUES (?,?,NULL,?, 'OPEN','UNKNOWN')", (tid, driver_id, _ts(now)))
+    return tid
+
+
+def open_thread(conn: sqlite3.Connection, driver_id: str, now: datetime) -> str:
+    with db.immediate(conn):
+        return _open_thread_tx(conn, driver_id, now)
+
+
+def add_message(conn, thread_id: str, sender_type: str, text: str, now: datetime, *, sender_ref: str | None = None,
+                external_id: str | None = None, intent: str | None = None) -> str:
+    mid = f"MSG-{uuid.uuid4().hex[:12]}"
+    conn.execute("INSERT INTO chat_messages(chat_message_id,thread_id,sender_type,sender_reference,message_text,message_ts,"
+                 "external_message_id,parsed_intent) VALUES (?,?,?,?,?,?,?,?)",
+                 (mid, thread_id, sender_type, sender_ref, text, _ts(now), external_id, intent))
+    return mid
+
+
+def claim_driver_message(conn, driver_id: str, text: str, external_id: str | None, now: datetime, *,
+                         stale_after_s: int = 120, stale_reply: str | None = None):
+    """('new', thread_id, message_id) or ('duplicate', thread_id, stored_reply_or_None).
+    One transaction, so two copies cannot both be 'new'. Duplicates are found across ALL of this driver's threads (an
+    escalation closes the live thread, but a retry of the same message must still be recognised) and the reply is looked up
+    by the id of the message it answers, so two in-flight messages can never swap replies."""
+    with db.immediate(conn):
+        if external_id:
+            prior = conn.execute(
+                "SELECT m.thread_id, m.chat_message_id, m.message_ts FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id "
+                "WHERE t.driver_id=? AND m.sender_type='DRIVER' AND m.external_message_id=? ORDER BY m.rowid LIMIT 1",
+                (driver_id, external_id)).fetchone()
+            if prior:
+                rep = conn.execute("SELECT message_text FROM chat_messages WHERE sender_type='AGENT' AND sender_reference=?",
+                                   (f"reply-to:{prior['chat_message_id']}",)).fetchone()
+                if rep is None and stale_reply and (now - datetime.fromisoformat(prior["message_ts"])).total_seconds() > stale_after_s:
+                    # the first attempt died before replying (crash, restart): give it the safe reply so retries recover
+                    add_message(conn, prior["thread_id"], "AGENT", stale_reply, now, sender_ref=f"reply-to:{prior['chat_message_id']}")
+                    return "duplicate", prior["thread_id"], stale_reply
+                return "duplicate", prior["thread_id"], (rep["message_text"] if rep else None)
+        thread_id = _open_thread_tx(conn, driver_id, now)
+        return "new", thread_id, add_message(conn, thread_id, "DRIVER", text, now, sender_ref=driver_id, external_id=external_id)
+
+
+def history(conn, thread_id: str, limit: int = 12) -> list[dict]:
+    rows = conn.execute("SELECT sender_type, message_text FROM chat_messages WHERE thread_id=? AND sender_type IN ('DRIVER','AGENT') "
+                        "ORDER BY rowid DESC LIMIT ?", (thread_id, limit)).fetchall()
+    return [{"role": "user" if r["sender_type"] == "DRIVER" else "assistant", "content": r["message_text"]} for r in reversed(rows)]
+
+
+def system_log(conn, thread_id: str, kind: str, payload: dict, now: datetime) -> None:
+    add_message(conn, thread_id, "SYSTEM", f"{kind}:{json.dumps(payload, default=str, sort_keys=True)}", now)
+
+
+def system_entries(conn, thread_id: str, kind: str) -> list[dict]:
+    out = []
+    for r in conn.execute("SELECT message_text FROM chat_messages WHERE thread_id=? AND sender_type='SYSTEM' AND message_text LIKE ? "
+                          "ORDER BY rowid", (thread_id, f"{kind}:%")).fetchall():
+        try:
+            out.append(json.loads(r["message_text"][len(kind) + 1:]))
+        except ValueError:
+            pass
+    return out
+
+
+def set_thread(conn, thread_id: str, *, status: str | None = None, shipment_id: str | None = None, intent: str | None = None) -> None:
+    if status:
+        conn.execute("UPDATE chat_threads SET thread_status=? WHERE thread_id=?", (status, thread_id))
+    if shipment_id:
+        conn.execute("UPDATE chat_threads SET shipment_id=? WHERE thread_id=? AND shipment_id IS NULL", (shipment_id, thread_id))
+    if intent:
+        conn.execute("UPDATE chat_threads SET thread_intent=? WHERE thread_id=?", (intent, thread_id))

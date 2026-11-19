@@ -1,6 +1,6 @@
 # SetuHaul: conversational dock-slot exceptions (FDE Mini Project 2)
 
-Python 3.12, SQLite. Library versions are pinned: `requirements.txt` (runtime: python-dotenv 1.2.4, fastapi 0.165.0, uvicorn 0.54.0) and `requirements-dev.txt` (adds pytest 9.2.0, httpx 0.28.1). More are added per feature.
+Python 3.12, SQLite. Library versions are pinned: `requirements.txt` (runtime: python-dotenv 1.2.4, fastapi 0.165.0, uvicorn 0.54.0, pydantic 2.14.4) and `requirements-dev.txt` (adds pytest 9.2.0, httpx 0.28.1). More are added per feature.
 
 ## Setup
 ```
@@ -11,6 +11,17 @@ cp SetuHaul_Data_Package/setuhaul_freight_operations.db data/setuhaul_work.db   
 ```
 No supplied DB? Rebuild one: `db.build_from_seed("data/setuhaul_work.db")` (uses `data/setuhaul_schema_and_seed.sql`).
 `DB_PATH` (in `.env`) selects the database; default `data/setuhaul_work.db`. All SQL access goes through `db.py`.
+
+## Agent layer (`/chat`)
+`POST /chat` with `Authorization: Bearer <token>` and `{"message": "...", "external_message_id": "..."}`. Identity comes ONLY from the verified token (`auth.py`, HMAC, `AUTH_SECRET`); there is no driver id in any request body or tool argument, tool arguments reject unknown fields, and every tool checks the shipment or hold belongs to the token's driver (a foreign id looks like an unknown one). Issue a demo token: `python scripts/issue_token.py DRV012 24`.
+- **Code decides, the model converses:** `tools.py` has 8 tools (`get_my_shipments`, `get_shipment_context`, `declare_eta`, `list_options`, `hold_option`, `confirm_option`, `cancel_hold`, `escalate_to_human`); capacity is decided only in `scheduler.py`/`capacity.py`. Tool results carry reason codes and the driver's own facts, never another driver's data. The idempotency key for a hold is derived in code from the driver message id, never chosen by the model.
+- **Memory and audit:** the supplied `chat_threads` / `chat_messages` hold the conversation (seeded threads are continued); SYSTEM rows log options shown, hold results and hand-offs. A replayed `external_message_id` returns the stored reply and never reaches the model or the tools again.
+- **ETA rule (`eta.py`):** stated time is used; total delay N = PLAN ETA + N (retries and corrections replace, delays never stack, and an unchanged estimate writes no new row); repair time only = no ETA, ask. Source-trust order: operations override > warehouse estimate > driver declaration > plan; a driver never silently overwrites a higher source (escalated as contradictory data).
+- **Escalation:** `escalate_to_human` writes a complete hand-off (reason code, ETA with source and confidence, priority, load type, latest finish, appointment, options shown, holds tried, next step, data issues) as an ESCALATED `driver_exceptions` row plus an INTERNAL `operational_messages` row; idempotent per case. No schema change.
+- **Model:** one interface (`llm.py`). Tests use a scripted `FakeLLM` (zero paid calls). A real provider (OpenRouter for development, Amazon Bedrock for the final deployment) is NOT wired yet: `/chat` returns 503 until `get_llm` is configured.
+- **Demo clock:** the seed data is 4 Aug 2026, so set `SETUHAUL_DEMO_START=2026-08-04T10:15:00+05:30`; `clock.now()` then runs from that moment at real speed, so holds still expire in real time. It is the only wall-clock read; logic always receives `now`.
+- **Enforced in code (not just the prompt):** only slots that `list_options` (or a failed hold's fresh alternatives) offered can be held; a hold can only be confirmed in a LATER driver message than the one that made it; the hold key comes from the client's message id, so a resend replays the same hold; a duplicate is recognised across all of the driver's threads and gets its own stored reply; any crash stores a safe reply and escalates, so a driver is never left "processing"; driver-derived hand-off text is control-character-stripped and marked untrusted.
+- Limits (phase two): a driver's yes is checked by a deliberately conservative code rule (`guardrails.is_affirmative`: no question mark, no negation, a known yes word in English, Hindi or Hinglish), which will miss unusual phrasings (the assistant then asks again) and needs evals; no rate limit yet; a "HH:MM" time is placed on today's date (a finish after midnight is not handled); `warehouse_confirm` is not exposed over HTTP (it must be warehouse/ops-only when added); no PII redaction layer yet: add one before LangSmith tracing is switched on; `SETUHAUL_DEMO_START` must never be set in production (a warning is logged).
 
 ## Run and deploy
 - Local: `DB_PATH=data/setuhaul_work.db .venv/bin/python -m uvicorn api:app --port 8000`, then `GET /health`.
