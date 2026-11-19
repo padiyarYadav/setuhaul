@@ -1,27 +1,67 @@
-"""HTTP surface. This branch only has the deployable skeleton (/health); /chat and token auth arrive in feat/agent-tools.
+"""HTTP surface: /health (public) and /chat (driver token required). Identity comes ONLY from the verified Authorization token.
 
 The database is created from the committed seed on first start, so a fresh persistent volume works with no manual step.
-/health reveals nothing sensitive: no paths, no keys, no row data. The interactive API docs are switched off.
-"""
+/health reveals nothing sensitive. The interactive API docs are switched off. The wall clock is read here only (clock.now)."""
+import logging
+import os
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
+import auth
+import clock
 import db
+import service
+from llm import LLM, NotConfigured
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.ensure_db()
+    if os.environ.get("SETUHAUL_DEMO_START"):
+        logging.getLogger("setuhaul.api").warning("DEMO CLOCK is on (SETUHAUL_DEMO_START): never use this in production")
     yield
 
 
 app = FastAPI(title="SetuHaul exception service", version=VERSION, lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def get_llm() -> LLM:
+    """Provider adapters (OpenRouter now, Amazon Bedrock for the final deployment) arrive in a later slice. Tests override this."""
+    raise NotConfigured("no model configured")
+
+
+def current_driver(authorization: str | None = Header(default=None)) -> str:
+    """driver_id from a verified, unexpired token for an ACTIVE driver; otherwise one generic 401 (never says why)."""
+    secret = os.environ.get("AUTH_SECRET", "")
+    deny = HTTPException(status_code=401, detail="unauthorized")
+    if not secret:
+        raise HTTPException(status_code=503, detail="authentication is not configured")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise deny
+    driver_id = auth.verify_token(authorization[7:].strip(), secret, int(time.time()))
+    if driver_id is None:
+        raise deny
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT driver_status FROM drivers WHERE driver_id=?", (driver_id,)).fetchone()
+    finally:
+        conn.close()
+    if row is None or row["driver_status"] != "ACTIVE":
+        raise deny
+    return driver_id
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    external_message_id: str | None = Field(default=None, max_length=100)
 
 
 @app.get("/health")
@@ -39,3 +79,17 @@ def health():
         ok = False
     return JSONResponse({"status": "ok" if ok else "degraded", "version": VERSION, "database": "ok" if ok else "unavailable"},
                         status_code=200 if ok else 503)
+
+
+@app.post("/chat")
+def chat(body: ChatIn, driver_id: str = Depends(current_driver), llm: LLM = Depends(get_llm)):
+    conn = db.connect()
+    try:
+        return service.handle_chat(conn, llm, driver_id, body.message, clock.now(), body.external_message_id)
+    finally:
+        conn.close()
+
+
+@app.exception_handler(NotConfigured)
+def _not_configured(request, exc):
+    return JSONResponse({"detail": "the assistant is not available right now"}, status_code=503)

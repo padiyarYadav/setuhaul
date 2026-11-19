@@ -23,7 +23,7 @@ a late truck and a truck already unloading (fixed task) in one facility, compare
 ## Deployment (REQUIRED by Yadi; the brief itself does not ask for it)
 DECIDED by Yadi, 2026-11-20: deploy on AWS only, Amazon Bedrock (models) + AWS AgentCore (hosting; class method: Cognito, IAM, Boto3,
 JWT, CloudWatch). To be done LATER, after the agent works locally. The earlier simple-platform default (Render, Fly.io, Railway) is dropped.
-Already built: container skeleton (Dockerfile, /health, hashed lock file, self-seeding SQLite volume); the image has not been built or run yet.
+Already built: container skeleton (Dockerfile, /health, hashed lock file, self-seeding SQLite volume); the image was built and run locally on 2026-11-20 (healthy, non-root, volume survives restart).
 OPEN DESIGN RISK to settle BEFORE deploying: SQLite is one local file with one writer, and AgentCore sessions are, as far as we know, isolated
 microVMs with no shared disk (VERIFY in current AWS docs). Two drivers racing for one slot must hit ONE database, so either
 (a) keep a capacity service with the SQLite file on a single EC2 + EBS host and call it as a tool from the AgentCore agent (HTTP/Gateway), or

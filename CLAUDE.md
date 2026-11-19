@@ -133,7 +133,7 @@ TONIGHT (20 min): unzip kit, git init, private repo, gh auth, .env keys + spend 
 FRIDAY MORNING (core, then a deployed skeleton)
  1 feat/data-audit: data-auditor in the background; top 6-8 issues with proof queries (Deliverable 1).
  2 feat/feasibility + feat/slot-hold: reason-coded rules, atomic hold/confirm/idempotency/expiry, 10-drivers-one-slot test (Deliverable 5).
- 3 feat/deploy-skeleton: DONE (Dockerfile, /health, self-seeding volume; image not yet built). The real deploy is AWS Bedrock + AgentCore,
+ 3 feat/deploy-skeleton: DONE (Dockerfile, /health, self-seeding volume; image built and run locally 2026-11-20). The real deploy is AWS Bedrock + AgentCore,
    decided for LATER; see docs/presentation-and-boundaries.md (shared-database risk). Do not lose the demo to it: keep a local/terminal demo path.
 FRIDAY AFTERNOON (agent + the screen)
  4 feat/agent-tools: /chat endpoint with token auth, auth-scoped tools, tool loop, memory, ETA rule, escalate_to_human (Deliverable 3).
