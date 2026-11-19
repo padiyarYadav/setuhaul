@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -82,6 +83,33 @@ def build_from_seed(target: str | Path, seed_sql: str | Path | None = None) -> N
         raise
     else:
         conn.close()
+
+
+def ensure_db(path: str | Path | None = None) -> Path:
+    """Startup helper for a fresh deployment volume: build the DB from the committed seed if it does not exist,
+    then apply the idempotent migrations. Never overwrites an existing database.
+
+    Safe if several processes start at once and if a build is killed half way: the build happens in a private temp
+    file and is published with an atomic hard link (`os.link` fails if the target exists), so the target is always
+    either absent or a complete database, and a losing process never touches the winner's file."""
+    target = Path(path) if path else db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.unlink(missing_ok=True)  # a leftover from a killed earlier start of this same pid/thread
+        build_from_seed(tmp)         # cleans up its own partial file on failure
+        try:
+            os.link(tmp, target)
+        except FileExistsError:
+            pass                      # another process published first: use theirs
+        finally:
+            tmp.unlink(missing_ok=True)
+    conn = connect(target)
+    try:
+        apply_migrations(conn)
+    finally:
+        conn.close()
+    return target
 
 
 def iso(dt: datetime) -> str:

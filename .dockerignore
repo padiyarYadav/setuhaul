@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.*
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/.*.tmp
+__pycache__
+.pytest_cache
+SetuHaul_Data_Package
+evidence
+audit
+tests
+docs
+.claude

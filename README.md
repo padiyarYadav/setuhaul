@@ -1,16 +1,23 @@
 # SetuHaul: conversational dock-slot exceptions (FDE Mini Project 2)
 
-Python 3.12, SQLite. Library versions are pinned in `requirements.txt` (python-dotenv 1.2.4, pytest 9.2.0; more are added per feature).
+Python 3.12, SQLite. Library versions are pinned: `requirements.txt` (runtime: python-dotenv 1.2.4, fastapi 0.165.0, uvicorn 0.54.0) and `requirements-dev.txt` (adds pytest 9.2.0, httpx 0.28.1). More are added per feature.
 
 ## Setup
 ```
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
 cp env.example .env            # fill keys yourself; never commit .env
 cp SetuHaul_Data_Package/setuhaul_freight_operations.db data/setuhaul_work.db   # work copy; the original is never edited
 .venv/bin/python -m pytest
 ```
 No supplied DB? Rebuild one: `db.build_from_seed("data/setuhaul_work.db")` (uses `data/setuhaul_schema_and_seed.sql`).
 `DB_PATH` (in `.env`) selects the database; default `data/setuhaul_work.db`. All SQL access goes through `db.py`.
+
+## Run and deploy
+- Local: `DB_PATH=data/setuhaul_work.db .venv/bin/python -m uvicorn api:app --port 8000`, then `GET /health`.
+- Container: `docker build -t setuhaul .` and `docker run -p 8000:8000 -v setuhaul-data:/data -e PORT=8000 setuhaul`. The image holds no secrets and no data: on first start `db.ensure_db()` builds `/data/setuhaul.db` from the committed seed and applies the migrations; later starts reuse the volume and never overwrite it. Secrets (OpenRouter, LangSmith keys) are environment variables set on the host, never baked into the image.
+- The image installs from `requirements.lock` (hashed, every transitive dependency pinned; regenerate with `uv pip compile requirements.txt --python-version 3.12 --generate-hashes -o requirements.lock` whenever `requirements.txt` changes). `docker-entrypoint.sh` fixes ownership of a root-owned volume, then drops to the unprivileged `app` user. The base image tag is not pinned by digest yet. The interactive API docs are disabled; `/health` returns 503 when the database is missing or has the wrong schema.
+- Any host with a persistent volume works (Fly.io, Render, Railway). Mount the volume at `/data`, set `PORT` if the platform requires it, and use `/health` as the health check. Single worker only: SQLite is one file on one volume (this is also the reason for `BEGIN IMMEDIATE`).
+- `/health` returns only status and version: no paths, no keys, no row data.
 
 ## Schema changes to the supplied database (work copy only)
 The two supplied partial unique indexes (`ux_active_appointment_per_slot`, `ux_current_active_appointment_per_shipment`) are kept unchanged.
