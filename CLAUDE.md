@@ -44,7 +44,8 @@ Process: Frame -> Design -> Build -> Break -> Defend.
 
 ## Stack (matches what was taught in class)
 Python 3.12, FastAPI, SQLite (supplied DB), LangChain tool-calling loop, Pydantic structured output,
-LangSmith tracing/evals, OpenRouter model, optional OR-Tools.
+LangSmith tracing/evals, optional OR-Tools. LLM: OpenRouter for development; Amazon Bedrock for the final deployment (assumption: Yadi to
+correct). Keep the model behind one interface so the provider is config. DEPLOY (decided 2026-11-20): AWS only, Bedrock + AgentCore, LATER.
 Files: api.py (auth + endpoints), agent.py (tool loop), tools.py (business tools), db.py (txn helpers),
 scheduler.py (deterministic feasibility/ranking), guardrails.py, evals/ (rubric.md + evaluators), tests/.
 Secrets in .env (OPENROUTER_API_KEY, LANGSMITH_API_KEY, LANGSMITH_TRACING=true, LANGSMITH_PROJECT=setuhaul). Never commit .env.
@@ -132,8 +133,8 @@ TONIGHT (20 min): unzip kit, git init, private repo, gh auth, .env keys + spend 
 FRIDAY MORNING (core, then a deployed skeleton)
  1 feat/data-audit: data-auditor in the background; top 6-8 issues with proof queries (Deliverable 1).
  2 feat/feasibility + feat/slot-hold: reason-coded rules, atomic hold/confirm/idempotency/expiry, 10-drivers-one-slot test (Deliverable 5).
- 3 feat/deploy-skeleton: Dockerfile, /health, one running instance with a persistent volume and env-var secrets, auto-deploy on merge to main.
-   Deploy EARLY so deployment surprises do not land on Saturday.
+ 3 feat/deploy-skeleton: DONE (Dockerfile, /health, self-seeding volume; image not yet built). The real deploy is AWS Bedrock + AgentCore,
+   decided for LATER; see docs/presentation-and-boundaries.md (shared-database risk). Do not lose the demo to it: keep a local/terminal demo path.
 FRIDAY AFTERNOON (agent + the screen)
  4 feat/agent-tools: /chat endpoint with token auth, auth-scoped tools, tool loop, memory, ETA rule, escalate_to_human (Deliverable 3).
  5 feat/ui-driver-chat: minimal Streamlit screen over /chat, from /design if Stitch exports exist, else plain. Deployed with the API.
