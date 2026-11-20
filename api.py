@@ -1,29 +1,58 @@
-"""HTTP surface: /health (public) and /chat (driver token required). Identity comes ONLY from the verified Authorization token.
+"""HTTP surface. Identity comes ONLY from a verified Authorization token; every endpoint states which ROLE it accepts.
 
-The database is created from the committed seed on first start, so a fresh persistent volume works with no manual step.
-/health reveals nothing sensitive. The interactive API docs are switched off. The wall clock is read here only (clock.now)."""
+  public:     GET /health, POST /auth/login (driver: phone + time-limited code), POST /auth/operator-login (warehouse or ops: shared secret)
+  driver:     POST /chat
+  warehouse:  GET /warehouse/requests (also ops), POST /warehouse/requests/{id}/confirm, POST /warehouse/requests/{id}/reject
+  ops:        GET /ops/handoffs, GET /ops/handoffs/{id}, POST /ops/handoffs/{id}/resolve
+
+DEMO-GRADE auth (shared secrets, an HMAC-derived one-time code with no delivery channel, in-memory rate limits): on AWS this is replaced by Cognito and
+API Gateway; the role checks and the logic behind them stay. A driver token can never reach a warehouse or ops endpoint (403) and vice versa.
+The database is created from the committed seed on first start. /health reveals nothing sensitive. The API docs are off. The wall clock is read here only."""
 import functools
+import hmac
 import logging
 import os
+import re
 import sqlite3
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import auth
 import clock
+import console
 import db
+import ratelimit
 import service
 from llm import LLM, NotConfigured
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
+ID_RE = r"^[A-Za-z0-9_-]{1,60}$"
+
+chat_limiter = ratelimit.Limiter(limit=10, window_s=60)                       # messages per driver per minute (protects the model budget too)
+# Driver login failures are counted on THREE keys so that nobody can lock a victim out: (phone, address) 5 failures, phone alone 20 (a distributed guess),
+# address alone 30. Operator login has its own counter, so locking the drivers' side never locks the operators out (and vice versa). Behind a proxy
+# or load balancer every caller shares one address (request.client.host): configure the real client address (uvicorn --forwarded-allow-ips) first.
+login_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_s=900)     # per (phone, address)
+phone_failures = ratelimit.FailureLimiter(max_failures=20, window_s=900, lockout_s=900)    # per phone, from anywhere
+ip_failures = ratelimit.FailureLimiter(max_failures=30, window_s=900, lockout_s=900)       # per address (many phones)
+operator_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_s=900)  # operator login, per address
+
+
+def reset_limits() -> None:
+    for lim in (chat_limiter, login_failures, phone_failures, ip_failures, operator_failures):
+        lim.reset()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    secrets_in_use = {k: os.environ.get(k, "") for k in ("AUTH_SECRET", "WAREHOUSE_SECRET", "OPS_SECRET")}
+    set_ones = [v for v in secrets_in_use.values() if v]
+    if len(set_ones) != len(set(set_ones)):   # equal secrets would be privilege escalation by configuration
+        raise RuntimeError("AUTH_SECRET, WAREHOUSE_SECRET and OPS_SECRET must all be different")
     db.ensure_db()
     if os.environ.get("SETUHAUL_DEMO_START"):
         logging.getLogger("setuhaul.api").warning("DEMO CLOCK is on (SETUHAUL_DEMO_START): never use this in production")
@@ -49,27 +78,116 @@ def get_llm() -> LLM:
     return _openrouter(key, model)
 
 
-def current_driver(authorization: str | None = Header(default=None)) -> str:
-    """driver_id from a verified, unexpired token for an ACTIVE driver; otherwise one generic 401 (never says why)."""
+# ---- authentication ------------------------------------------------------------------------------------------------------------
+def _secret() -> str:
     secret = os.environ.get("AUTH_SECRET", "")
-    deny = HTTPException(status_code=401, detail="unauthorized")
-    if not secret:
+    if len(secret) < 16:   # unset or too short to sign safely: fail closed with 503, never a 500 after a valid credential
         raise HTTPException(status_code=503, detail="authentication is not configured")
+    return secret
+
+
+def _principal(authorization: str | None) -> auth.Principal:
+    deny = HTTPException(status_code=401, detail="unauthorized")
+    secret = _secret()
     if not authorization or not authorization.startswith("Bearer "):
         raise deny
-    driver_id = auth.verify_token(authorization[7:].strip(), secret, int(time.time()))
-    if driver_id is None:
+    p = auth.verify_principal(authorization[7:].strip(), secret, int(time.time()))
+    if p is None:
         raise deny
+    return p
+
+
+def current_driver(authorization: str | None = Header(default=None)) -> str:
+    """driver_id from a verified, unexpired DRIVER token for an ACTIVE driver; otherwise 401 (a role token is 403)."""
+    p = _principal(authorization)
+    if p.role != "driver":
+        raise HTTPException(status_code=403, detail="forbidden")
     conn = db.connect()
     try:
-        row = conn.execute("SELECT driver_status FROM drivers WHERE driver_id=?", (driver_id,)).fetchone()
+        row = conn.execute("SELECT driver_status FROM drivers WHERE driver_id=?", (p.subject,)).fetchone()
     finally:
         conn.close()
     if row is None or row["driver_status"] != "ACTIVE":
-        raise deny
-    return driver_id
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return p.subject
 
 
+def require(*roles: str):
+    """Dependency: the caller must hold one of `roles` (warehouse, ops). A driver token or a missing/invalid token never gets in."""
+    def dep(authorization: str | None = Header(default=None)) -> auth.Principal:
+        p = _principal(authorization)
+        if p.role not in roles:
+            raise HTTPException(status_code=403, detail="forbidden")
+        return p
+    return dep
+
+
+def _client_key(request: Request) -> str:
+    return f"ip:{request.client.host if request.client else 'unknown'}"
+
+
+def _phone_key(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone)
+    return digits[-10:]
+
+
+class LoginIn(BaseModel):
+    phone: str = Field(min_length=7, max_length=20)
+    code: str = Field(min_length=6, max_length=6)
+
+
+class OperatorLoginIn(BaseModel):
+    role: str = Field(min_length=3, max_length=12)
+    secret: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/auth/login")
+def login(body: LoginIn, request: Request):
+    """Driver login: the phone number on file plus the current time-limited code (valid about 5 to 10 minutes, reusable inside that time). One generic 401 for
+    every failure. Lockouts (429, 15 minutes): 5 failures from one address on one phone, 20 on one phone from anywhere, 30 from one address. A stranger therefore
+    cannot lock a driver out from another address with five guesses. DEMO: the code comes from `scripts/issue_token.py --otp DRVxxx`, there is no SMS channel."""
+    secret = _secret()
+    digits, ip = _phone_key(body.phone), _client_key(request)
+    pair, phone = f"pair:{digits}|{ip}", f"phone:{digits}"
+    if login_failures.locked(pair) or phone_failures.locked(phone) or ip_failures.locked(ip):
+        raise HTTPException(status_code=429, detail="too many attempts, try again later")
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT driver_id, driver_status FROM drivers WHERE substr(replace(replace(replace(replace(phone,'+',''),' ',''),'-',''),'(',''), -10) = ? LIMIT 2",
+                            (digits,)).fetchall()
+    finally:
+        conn.close()
+    row = rows[0] if len(rows) == 1 else None            # an ambiguous number (two drivers share the last ten digits) matches nobody
+    driver_id = row["driver_id"] if row and row["driver_status"] == "ACTIVE" else "NONE"
+    good = auth.verify_otp(driver_id, body.code, secret, int(time.time())) and driver_id != "NONE"   # always run the check: same work for unknown phones
+    if not good:
+        login_failures.fail(pair)
+        phone_failures.fail(phone)
+        ip_failures.fail(ip)
+        raise HTTPException(status_code=401, detail="invalid credentials")
+    login_failures.succeed(pair)
+    phone_failures.succeed(phone)                        # NOT the address counter: one valid login must not buy unlimited guesses against other phones
+    return {"token": auth.issue_token(driver_id, secret, int(time.time()), 8 * 3600), "expires_in": 8 * 3600, "role": "driver"}
+
+
+@app.post("/auth/operator-login")
+def operator_login(body: OperatorLoginIn, request: Request):
+    """Warehouse or operations login with a shared secret from the environment (WAREHOUSE_SECRET / OPS_SECRET, 16+ characters; an unset
+    role cannot log in). DEMO-GRADE: replaced by Cognito groups on AWS. Same lockout as the driver login."""
+    secret = _secret()
+    ip = _client_key(request)
+    if operator_failures.locked(ip):
+        raise HTTPException(status_code=429, detail="too many attempts, try again later")
+    expected = os.environ.get({"warehouse": "WAREHOUSE_SECRET", "ops": "OPS_SECRET"}.get(body.role, "NO_SUCH_SECRET"), "")
+    good = len(expected) >= 16 and body.role in auth.ROLES and hmac.compare_digest(body.secret.encode(), expected.encode())
+    if not good:
+        operator_failures.fail(ip)
+        raise HTTPException(status_code=401, detail="invalid credentials")
+    operator_failures.succeed(ip)
+    return {"token": auth.issue_role_token(body.role, f"{body.role}-1", secret, int(time.time())), "expires_in": 8 * 3600, "role": body.role}
+
+
+# ---- public ----------------------------------------------------------------------------------------------------------------------
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     external_message_id: str | None = Field(default=None, max_length=100)
@@ -92,13 +210,74 @@ def health():
                         status_code=200 if ok else 503)
 
 
+# ---- driver ----------------------------------------------------------------------------------------------------------------------
 @app.post("/chat")
 def chat(body: ChatIn, driver_id: str = Depends(current_driver), llm: LLM = Depends(get_llm)):
+    if not chat_limiter.allow(driver_id):
+        raise HTTPException(status_code=429, detail="too many messages, please wait a moment")
     conn = db.connect()
     try:
         return service.handle_chat(conn, llm, driver_id, body.message, clock.now(), body.external_message_id)
     finally:
         conn.close()
+
+
+# ---- warehouse (and read-only for ops) -------------------------------------------------------------------------------------------
+class ConfirmIn(BaseModel):
+    ref: str | None = Field(default=None, max_length=60)
+
+
+class RejectIn(BaseModel):
+    reason: str = Field(default="", max_length=200)
+
+
+def _conn_call(fn, *args):
+    conn = db.connect()
+    try:
+        return fn(conn, *args)
+    finally:
+        conn.close()
+
+
+@app.get("/warehouse/requests")
+def warehouse_requests(_: auth.Principal = Depends(require("warehouse", "ops"))):
+    return {"requests": _conn_call(console.list_requests, clock.now())}
+
+
+@app.post("/warehouse/requests/{appointment_id}/confirm")
+def warehouse_confirm(body: ConfirmIn, appointment_id: str = Path(pattern=ID_RE), _: auth.Principal = Depends(require("warehouse"))):
+    return _conn_call(console.confirm_request, appointment_id, clock.now(), body.ref)
+
+
+@app.post("/warehouse/requests/{appointment_id}/reject")
+def warehouse_reject(body: RejectIn, appointment_id: str = Path(pattern=ID_RE), _: auth.Principal = Depends(require("warehouse"))):
+    return _conn_call(console.reject_request, appointment_id, clock.now(), body.reason)
+
+
+# ---- operations ------------------------------------------------------------------------------------------------------------------
+class ResolveIn(BaseModel):
+    note: str = Field(min_length=1, max_length=300)
+
+
+@app.get("/ops/handoffs")
+def ops_handoffs(_: auth.Principal = Depends(require("ops"))):
+    return {"handoffs": _conn_call(console.list_handoffs)}
+
+
+@app.get("/ops/handoffs/{exception_id}")
+def ops_handoff(exception_id: str = Path(pattern=ID_RE), _: auth.Principal = Depends(require("ops"))):
+    d = _conn_call(console.handoff_detail, exception_id)
+    if d is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return d
+
+
+@app.post("/ops/handoffs/{exception_id}/resolve")
+def ops_resolve(body: ResolveIn, exception_id: str = Path(pattern=ID_RE), p: auth.Principal = Depends(require("ops"))):
+    r = _conn_call(console.resolve_handoff, exception_id, clock.now(), body.note, p.subject)
+    if not r["ok"] and r.get("reason") == "NOT_FOUND":
+        raise HTTPException(status_code=404, detail="not found")
+    return r
 
 
 @app.exception_handler(NotConfigured)

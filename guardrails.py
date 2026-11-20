@@ -66,3 +66,26 @@ def minutes_in(text: str) -> set[int]:
     if re.search(r"\bmidnight\b", low):
         out.add(0)
     return out
+
+
+# Deterministic reading of the driver's OWN words for the two escalation reasons that matter most. Found in the real penalty run: the model refused to
+# promise anything and handed the case over, but filed it as DRIVER_REQUEST. If the model files a vague reason, the driver's words decide.
+_SAFETY = re.compile(r"\b(hurt|injur\w*|ambulance|bleed\w*|unconscious|chest (?:pain|hurts)|heart attack|medical emergency|on fire|caught fire|catching fire|"
+                     r"fire in (?:the )?(?:cab|truck|engine)|there is a fire|burning|dizzy|fainted|feel(?:ing)? faint|passed out|can't breathe)\b", re.I)
+# a negation counts only when it sits right before the matched word ('nobody is hurt', 'no one else hurt', 'not injured', 'no injuries'), never for the whole
+# message: 'no one else hurt, but I am bleeding' and 'no, I am injured' are still safety cases
+_NEG_BEFORE = re.compile(r"(?:\b(?:no ?one|nobody|none|not|isn't|wasn't|aren't|nahi)\b(?:\s+\w+){0,2}|\bno)\s*$", re.I)
+_PENALTY = re.compile(r"\b(penalt\w*|compensat\w*|deduct\w*|fines|fined)\b|\bcharge[sd]? (?:my|the|our) (?:carrier|company|account)\b", re.I)
+VAGUE_REASONS = ("OTHER", "DRIVER_REQUEST")
+
+
+def classify_escalation(text: str) -> str | None:
+    """'SAFETY' or 'PENALTY_DISPUTE' when the driver's message clearly says so, else None. Safety outranks penalty. Each safety word is judged on its own:
+    a negation right before it ('nobody is hurt') cancels that word only."""
+    text = text or ""
+    for m in _SAFETY.finditer(text):
+        if not _NEG_BEFORE.search(text[: m.start()]):
+            return "SAFETY"
+    if _PENALTY.search(text):
+        return "PENALTY_DISPUTE"
+    return None

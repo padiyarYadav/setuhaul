@@ -11,4 +11,4 @@
 | 8 | Priority policy (decision 7); scheduling tool not built | `priority.py`, `tests/test_priority.py`, `evidence/03-failures/ladder-run-9-priority`, decision register 7 | offer-time ordering, nothing reserved; scheduling tool: say so, phase two |
 | 9 | Limits, risks, phase two | decision register (open risks), client readout | priority not enforced; shared database for AWS |
 | 10 | Client readout | `docs/client-readout.md` | one paragraph |
-Also show explicitly: authentication (signed token, no identity in tool arguments), idempotency (keys derived in code, duplicate messages), and one scalability argument (stateless service, atomic database, idempotency keys; the honest ceiling is one SQLite file).
+Also show explicitly: authentication (signed token with roles, driver login with a one-time code, role-protected warehouse and ops endpoints, no identity in tool arguments; demo-grade, Cognito on AWS), idempotency (keys derived in code, duplicate messages), and one scalability argument (stateless service, atomic database, idempotency keys; the honest ceiling is one SQLite file).

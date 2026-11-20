@@ -310,6 +310,28 @@ def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: dateti
     return _run(conn, txn)
 
 
+def warehouse_reject(conn: sqlite3.Connection, appointment_id: str, now: datetime, reason: str = "") -> Result:
+    """Warehouse says no to a pending request. The shipment's existing appointment (if any) is untouched and the slot is freed.
+    Idempotent. SECURITY: takes no identity; the API layer MUST expose it to the warehouse role only."""
+    now = sc._aware(now, "now")
+    sc._need_rows(conn)
+    note = " ".join(reason.split())[:80]
+
+    def txn() -> Result:
+        a = conn.execute("SELECT * FROM appointments WHERE appointment_id=?", (appointment_id,)).fetchone()
+        if a is None:
+            return _fail(NOT_FOUND, "unknown appointment")
+        if a["appointment_status"] == "REJECTED":
+            return Result(True, "REJECTED", replayed=True, appointment_id=appointment_id)
+        if a["appointment_status"] != "PENDING_CONFIRMATION":
+            return _fail(NOT_PENDING, f"appointment is {a['appointment_status']}", appointment_id=appointment_id)
+        conn.execute("UPDATE appointments SET appointment_status='REJECTED', is_current=0, cancelled_at=?, cancellation_reason=?, updated_at=? "
+                     "WHERE appointment_id=?", (_iso(now), f"WAREHOUSE_REJECTED: {note}".strip(), _iso(now), appointment_id))
+        return Result(True, "REJECTED", appointment_id=appointment_id, slot_ids=(a["slot_id"],))
+
+    return _run(conn, txn)
+
+
 def expire_pending(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, str]]:
     """Cancel driver-chat appointments the warehouse never confirmed within PENDING_TTL. The shipment's old appointment
     (if any) is untouched. Returns (appointment_id, shipment_id) pairs so the driver can be told the option disappeared.

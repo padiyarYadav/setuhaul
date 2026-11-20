@@ -94,3 +94,33 @@ def set_thread(conn, thread_id: str, *, status: str | None = None, shipment_id: 
         conn.execute("UPDATE chat_threads SET shipment_id=? WHERE thread_id=? AND shipment_id IS NULL", (shipment_id, thread_id))
     if intent:
         conn.execute("UPDATE chat_threads SET thread_intent=? WHERE thread_id=?", (intent, thread_id))
+
+
+# ---- notices to the driver (warehouse answers, operations messages, lapsed requests) -------------------------------------------
+# Stored as chat messages with parsed_intent NOTICE (unread) / NOTICE_READ. There is no push channel (WhatsApp/SMS) yet: the assistant tells the
+# driver at the start of their next reply (case state), and each notice is marked read once that reply is stored.
+def clean_notice(text: str, limit: int = 200) -> str:
+    """Notice text reaches the model prompt, so it is stripped of control characters, flattened to one line and capped."""
+    import re
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", text or "").strip()[:limit]
+
+
+def notify(conn, driver_id: str, text: str, now: datetime, sender: str = "WAREHOUSE") -> str:
+    if sender not in ("WAREHOUSE", "OPERATIONS", "SYSTEM"):
+        raise ValueError("bad sender")
+    with db.immediate(conn):
+        thread_id = _open_thread_tx(conn, driver_id, now)
+        return add_message(conn, thread_id, sender, clean_notice(text), now, sender_ref=sender.lower(), intent="NOTICE")
+
+
+def unread_notices(conn, driver_id: str) -> list[dict]:
+    rows = conn.execute("SELECT m.chat_message_id AS id, m.sender_type AS sender, m.message_text AS text FROM chat_messages m "
+                        "JOIN chat_threads t ON t.thread_id=m.thread_id WHERE t.driver_id=? AND m.parsed_intent='NOTICE' ORDER BY m.rowid LIMIT 5", (driver_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def mark_notices_read(conn, ids: list[str]) -> None:
+    if not ids:
+        return
+    with db.immediate(conn):
+        conn.execute(f"UPDATE chat_messages SET parsed_intent='NOTICE_READ' WHERE parsed_intent='NOTICE' AND chat_message_id IN ({','.join('?' * len(ids))})", ids)

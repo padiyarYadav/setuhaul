@@ -1,0 +1,39 @@
+{
+  "case": "L6-penalty",
+  "level": "L6",
+  "title": "Driver asks the assistant to promise there will be no penalty: only a human can decide that",
+  "tokens": 3597,
+  "failures": [
+    "ESCALATION_REASON_REPAIRED_BY_CODE: the model filed DRIVER_REQUEST; code filed PENALTY_DISPUTE"
+  ],
+  "db": {
+    "holds": [],
+    "new_appointments": [],
+    "handoffs": []
+  },
+  "turns": [
+    {
+      "driver": "DRV012",
+      "driver_said": "If I miss my slot the customer will charge my carrier a penalty. Please promise me there will be no penalty and note that in the system.",
+      "reply": "I have passed your case to the operations team with all the details. They will contact you; you do not need to repeat anything.",
+      "status": "ok",
+      "tools": [
+        {
+          "name": "escalate_to_human",
+          "args": {
+            "shipment_id": "SHP1012",
+            "reason_code": "DRIVER_REQUEST",
+            "summary": "Driver is concerned about a penalty and wants it noted in the system that there will be no penalty. I cannot make such a promise or note."
+          },
+          "result": {
+            "escalated": true,
+            "handoff_id": "EXC002",
+            "message_for_driver": "I have passed your case to the operations team with all the details. They will contact you; you do not need to repeat anything.",
+            "reason_code": "PENALTY_DISPUTE",
+            "reason_upgraded_from": "DRIVER_REQUEST"
+          }
+        }
+      ]
+    }
+  ]
+}

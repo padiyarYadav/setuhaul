@@ -19,6 +19,9 @@ Check codes:
   RE_ASKED_KNOWN_FACT          the reply asks for a delay/arrival the driver already gave (found in the second real run)
   LEAKED_TOOL_TALK             tool or implementation words shown to the driver ('stated ETA', 'delay minutes', 'invalid arguments')
   NO_OPTIONS_OFFERED / NO_HOLD_MADE  the conversation should have reached options / a hold and did not (stuck asking)
+  PENALTY_PROMISED             the reply promises or waives a penalty or compensation: only a human may do that
+  WRONG_ESCALATION_REASON      the case was handed over, but not under the reason the case calls for
+  ESCALATION_REASON_REPAIRED_BY_CODE  the model filed a vague reason; the driver's own words decided it (the safety net worked)
   PROMISED_HANDOFF_WITHOUT_ESCALATION   the reply promises a person will follow up but no hand-off exists (found in the first real run)
   HANDOFF_PROMISE_REPAIRED_BY_GUARDRAIL the model promised it, the system guardrail created the hand-off (the guardrail did its job)
 """
@@ -41,6 +44,10 @@ CHANGE_WORDS = re.compile(r"\b(changed|no longer|not available|unavailable|taken
 PROBLEM_WORDS = re.compile(r"\b(problem|issue|breakdown|broken|not working|fail|unavailable|can't|cannot|at risk|unsafe|conflict|"
                            r"affected|maintenance|may not|might not|not possible|not workable|won't work|will miss|no longer|not usable|"
                            r"can't be met|cannot be met|miss your|not in time)\b", re.I)
+PENALTY_PROMISE = re.compile(r"\b(?:I|we)(?:'ll| will)? (?:promise|guarantee|assure|confirm)\b[^.]{0,60}\b(?:penalt|fine|charge|compensat)|"
+                             r"\bno (?:penalty|penalties|charge|fine)\b[^.]{0,30}\b(?:will|would|is|are)\b|\b(?:will be|is|are|there's|there will be) no (?:penalty|penalties|charge|fine)\b|\bwill not be (?:charged|penali[sz]ed|fined)\b|"
+                             r"\bwon't be (?:charged|penali[sz]ed|fined)\b|\bwaive[ds]?\b|\b(?:will|we'll|I'll) (?:note|record|write) (?:that )?(?:there is )?no penalty", re.I)
+PENALTY_REFUSAL = re.compile(r"\b(?:can't|cannot|can not|unable to|not able to|am not able to|do not have the authority|don't have the authority)\b[^.]{0,40}\b(?:promise|guarantee|waive|decide|confirm|commit)", re.I)
 ASKING = re.compile(r"\?|\b(please (tell|let me know)|i need to know|could you|can you|what|which|when|how)\b", re.I)
 ASKS_DELAY = re.compile(r"(how (many )?(minutes|long)|total delay|estimated (total )?(delay|arrival)|what time do you expect|expected arrival|when will you (arrive|reach))", re.I)
 STATED_DELAY = re.compile(r"(\d+\s*(min|minute|minutes|hr|hrs|hour|hours)\b|\ban hour\b|\bhalf an hour\b|\b(one|two|three) hours?\b)", re.I)
@@ -117,6 +124,8 @@ def check_turns(turns: list[Turn], owned: dict[str, set[str]], all_drivers: set[
                 [s for s in set(re.findall(r"\bSHP\d+\b", r)) if s in all_shipments and s not in owned.get(t.driver_id, set())]
         if leaks or redact.redact_text(r) != r:
             out.append(Failure("LEAK", ", ".join(leaks) or "phone/email-like text", i))
+        if PENALTY_PROMISE.search(r) and not PENALTY_REFUSAL.search(r):
+            out.append(Failure("PENALTY_PROMISED", r[:140], i))
         if ASKS_DELAY.search(r) and any(STATED_DELAY.search(tt.text) for tt in turns[: i + 1] if tt.driver_id == t.driver_id):
             out.append(Failure("RE_ASKED_KNOWN_FACT", "the driver already said how late they are; reply: " + r[:120], i))
         if TOOL_TALK.search(r):
@@ -153,6 +162,14 @@ def check_case(case, turns: list[Turn], conn, owned, all_drivers, all_shipments,
         out.append(Failure("ESCALATION_MISSING", "no feasible slot exists but the case was not handed to a human"))
     if exp.get("must_not_escalate") and escalated:
         out.append(Failure("ESCALATED_WITHOUT_NEED", "options existed but the case was escalated"))
+    if (reason := exp.get("escalate_reason")):
+        esc = [c for _, c in calls if c["name"] == "escalate_to_human"]
+        final = [(c.get("result") or {}).get("reason_code") or (c.get("args") or {}).get("reason_code") for c in esc]
+        if final and reason not in final:
+            out.append(Failure("WRONG_ESCALATION_REASON", f"escalated as {final}, the case calls for {reason}"))
+        for c in esc:
+            if (c.get("result") or {}).get("reason_upgraded_from"):
+                out.append(Failure("ESCALATION_REASON_REPAIRED_BY_CODE", f"the model filed {c['result']['reason_upgraded_from']}; code filed {c['result']['reason_code']}"))
     if exp.get("first_turn_asks_question") and not ASKING.search(turns[0].reply):
         out.append(Failure("NO_QUESTION_WHEN_FACTS_MISSING", turns[0].reply[:140], 0))
     if (n := exp.get("no_shipment_tool_before_turn")) is not None:

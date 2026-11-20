@@ -28,9 +28,16 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         return {"thread_id": thread_id, "status": "duplicate" if ref else "processing", "reply": ref or PROCESSING, "tools": []}
     try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 5 minutes, unconfirmed requests after 30)
         capacity.expire_holds(conn, now)
-        capacity.expire_pending(conn, now)
+        for appt_id, ship_id in capacity.expire_pending(conn, now):   # a lapsed request is told to its driver (a notice shown at their next message)
+            drv = conn.execute("SELECT driver_id FROM shipments WHERE shipment_id=?", (ship_id,)).fetchone()
+            slot = conn.execute("SELECT d.dock_code, s.slot_start_ts FROM appointments a JOIN appointment_slots s ON s.slot_id=a.slot_id "
+                                "JOIN docks d ON d.dock_id=s.dock_id WHERE a.appointment_id=?", (appt_id,)).fetchone()
+            if drv and slot:
+                chat_store.notify(conn, drv["driver_id"], f"Your request for Dock {slot['dock_code']} at {slot['slot_start_ts'][11:16]} was not confirmed by the "
+                                                         "warehouse in time and has lapsed. Ask for new options if you still need a slot.", now, "SYSTEM")
     except Exception as e:  # noqa: BLE001 - a failed sweep must never block a driver's turn
         log.error("expiry sweep failed: %s", type(e).__name__)
+    shown_notices = [n["id"] for n in chat_store.unread_notices(conn, driver_id)]   # told to the driver in THIS reply (case state), then marked read
     ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id=ref,
                             turn_key=external_message_id or ref, user_text=text)
     status, names = "ok", []
@@ -64,4 +71,9 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             break
         except sqlite3.Error as e:
             log.error("could not store the reply (attempt %d): %s", attempt, type(e).__name__)
+    if status == "ok":
+        try:
+            chat_store.mark_notices_read(conn, shown_notices)
+        except sqlite3.Error as e:
+            log.error("could not mark notices read: %s", type(e).__name__)
     return {"thread_id": thread_id, "status": status, "reply": reply_text, "tools": names}

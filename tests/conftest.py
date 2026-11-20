@@ -33,6 +33,7 @@ def _tests_never_use_real_credentials_or_the_network(monkeypatch):
     try:
         import api
         api._openrouter.cache_clear()
+        api.reset_limits()
     except Exception:  # noqa: BLE001 - api may not import in a minimal environment
         pass
     yield

@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.lock .
 RUN pip install --require-hashes -r requirements.lock
 
-COPY api.py auth.py clock.py db.py scheduler.py capacity.py eta.py case_state.py guardrails.py llm.py llm_openrouter.py priority.py redact.py tracing.py chat_store.py tools.py agent.py service.py ./
+COPY api.py auth.py clock.py db.py scheduler.py capacity.py console.py ratelimit.py eta.py case_state.py guardrails.py llm.py llm_openrouter.py priority.py redact.py tracing.py chat_store.py tools.py agent.py service.py ./
 COPY sql ./sql
 COPY data/setuhaul_schema_and_seed.sql ./data/setuhaul_schema_and_seed.sql
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

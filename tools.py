@@ -474,10 +474,20 @@ def _clean(text: str) -> str:
 
 
 def escalate_to_human(ctx: ToolContext, a: EscalateArgs) -> dict:
-    return _do_escalate(ctx, a.shipment_id, a.reason_code, a.summary)
+    """Model-initiated hand-off. If the model chose a vague reason but the driver's own message clearly says safety or penalty, code files it under
+    that reason (and records that it did). It never downgrades a specific reason and never changes code-initiated hand-offs."""
+    reason, upgraded_from = a.reason_code, None
+    forced = guardrails.classify_escalation(ctx.user_text)
+    if forced and reason in guardrails.VAGUE_REASONS:
+        reason, upgraded_from = forced, a.reason_code
+    out = _do_escalate(ctx, a.shipment_id, reason, a.summary, upgraded_from=upgraded_from)
+    out["reason_code"] = reason
+    if upgraded_from:
+        out["reason_upgraded_from"] = upgraded_from
+    return out
 
 
-def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, raw_summary: str) -> dict:
+def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, raw_summary: str, upgraded_from: str | None = None) -> dict:
     """The one place a hand-off is written (called by the tool, by list_options when no slot exists, and by the promise guardrail).
 
     The exception and its de-duplication use the shipment the driver NAMED (possibly none). `ref` is the shipment used to describe the case and to
@@ -534,7 +544,8 @@ def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, ra
             "current_appointment": appt, "options_shown": shown, "holds_tried": holds, "created_at": db.iso(ctx.now),
             "suggested_next_step": NEXT_STEP[a.reason_code],
             "data_issues": ([] if (contact or not ref) else ["no active facility contact with an email: notify by phone or the ops console"])
-                           + ([anchor_note] if anchor_note else []),
+                           + ([anchor_note] if anchor_note else [])
+                           + ([f"the model filed this as {upgraded_from}; the driver's own words indicate {a.reason_code}, so it was filed as {a.reason_code}"] if upgraded_from else []),
         }
         eid = _upsert_exception(ctx, sh, status="ESCALATED", exc_type="UNKNOWN" if not sh else "DELAY",
                                 description=f"[{a.reason_code}] {UNTRUSTED}{summary}")

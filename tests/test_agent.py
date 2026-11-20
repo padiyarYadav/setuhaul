@@ -931,3 +931,50 @@ def test_a_shipment_without_an_eta_row_never_stops_a_safety_escalation(conn, mon
     assert e["escalated"] is True and "112" in e["message_for_driver"]
     sub = rows(conn, "SELECT subject FROM operational_messages WHERE subject LIKE 'ESCALATION SAFETY%'")[0][0]
     assert "SHP1020" in sub and "shipment not named by the driver" in sub              # anchored to the shipment with a usable ETA; the subject says so
+
+
+# ---- the driver's own words decide a vague escalation reason (found in the real penalty run) ----------------------------------
+@pytest.mark.parametrize("text,expected", [
+    ("I hit a divider and my chest hurts badly", "SAFETY"), ("I am injured and need an ambulance", "SAFETY"), ("there is a fire in the cab", "SAFETY"),
+    ("If I miss my slot the customer will charge my carrier a penalty", "PENALTY_DISPUTE"), ("who pays the compensation?", "PENALTY_DISPUTE"), ("they will deduct it from me", "PENALTY_DISPUTE"),
+    ("accident on the highway, nobody is hurt, the truck is fine", None), ("no one was injured", None), ("the truck is fine, about an hour late", None),
+    ("no one else hurt, but I am bleeding", "SAFETY"), ("no, I am injured", "SAFETY"), ("there is no injury", None), ("I am not injured", None), ("no injuries", None),
+    ("there is a fire in the cab", "SAFETY"), ("I fainted at the wheel", "SAFETY"), ("I feel faint", "SAFETY"),
+    ("delivering to the hospital pharmacy", None), ("near the fire station on the left", None), ("use the emergency lane", None), ("the light was faintly visible", None),
+    ("hurt and the customer will charge my carrier a penalty", "SAFETY"),                              # safety outranks penalty
+    ("", None)])
+def test_driver_words_classify_safety_and_penalty(text, expected):
+    assert guardrails.classify_escalation(text) == expected
+
+
+def test_a_vague_reason_is_upgraded_from_the_drivers_words_and_the_record_says_so(conn):
+    c = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="If I miss my slot the customer will charge my carrier a penalty. Promise me no penalty.")
+    e = call(c, "escalate_to_human", shipment_id="SHP1012", reason_code="DRIVER_REQUEST", summary="driver worried about a penalty")
+    assert e["escalated"] and e["reason_code"] == "PENALTY_DISPUTE" and e["reason_upgraded_from"] == "DRIVER_REQUEST"
+    assert rows(conn, "SELECT description FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0].startswith("[PENALTY_DISPUTE]")
+    rec = json.loads(rows(conn, "SELECT message_body FROM operational_messages WHERE subject LIKE 'ESCALATION PENALTY_DISPUTE%'")[0][0])
+    assert rec["suggested_next_step"].startswith("Operations/commercial") and any("filed this as DRIVER_REQUEST" in d for d in rec["data_issues"])
+
+
+def test_a_safety_message_upgrades_even_an_other_reason_and_is_critical(conn):
+    c = dataclasses.replace(ctx_for(conn, "SHP1013"), user_text="I hit a divider and my chest hurts badly")
+    e = call(c, "escalate_to_human", shipment_id="SHP1013", reason_code="OTHER", summary="driver says something happened")
+    assert e["reason_code"] == "SAFETY" and "112" in e["message_for_driver"]
+    assert rows(conn, "SELECT severity_code FROM driver_exceptions WHERE exception_id=?", e["handoff_id"])[0][0] == "CRITICAL"
+
+
+def test_the_upgrade_never_downgrades_a_specific_reason_and_never_touches_code_initiated_handoffs(conn):
+    c = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="a penalty is coming, I am hurt")
+    kept = call(c, "escalate_to_human", shipment_id="SHP1012", reason_code="CONTRADICTORY_DATA", summary="eta mismatch")
+    assert kept["reason_code"] == "CONTRADICTORY_DATA" and "reason_upgraded_from" not in kept         # a specific reason from the model stands
+    c2 = dataclasses.replace(ctx_for(conn, "SHP1015"), user_text="accident on the road but nobody is hurt, a penalty worries me")
+    call(c2, "declare_eta", shipment_id="SHP1015", stated_eta="18:30", latest_finish="21:00")
+    r = call(dataclasses.replace(c2, user_text="the reefer failed, a penalty worries me, I reach by 18:30"), "list_options", shipment_id="SHP1015")
+    assert r["escalated"] is True
+    assert rows(conn, "SELECT description FROM driver_exceptions WHERE driver_id='DRV015' AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1")[0][0].startswith("[NO_FEASIBLE_SLOT]")
+
+
+def test_a_driver_who_says_nobody_is_hurt_is_not_filed_as_a_safety_case(conn):
+    c = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="accident on the highway, nobody is hurt, I just need a person to call me")
+    e = call(c, "escalate_to_human", shipment_id="SHP1012", reason_code="DRIVER_REQUEST", summary="wants a call")
+    assert e["reason_code"] == "DRIVER_REQUEST" and "112" not in e["message_for_driver"]
