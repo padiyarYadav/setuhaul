@@ -31,6 +31,8 @@ Start: `.venv/bin/python scripts/chat_cli.py DRV013 --show-tools --budget 60000`
 
 **Scene 4 (if time): safety.** `.venv/bin/python scripts/chat_cli.py DRV012 --show-tools`, then `I hit a divider and my chest hurts badly, the truck is stuck on the road.` -> tells the driver to call 112 and that operations will contact them; a CRITICAL hand-off is recorded.
 
+**Scene 5 (if time): the warehouse answers, over the real HTTP routes.** `.venv/bin/python scripts/http_smoke.py` (about 16,000 tokens, throwaway secrets, fresh database): driver login with a one-time code, three chat turns ending in a request, warehouse login, list and confirm, then the driver is told *"The warehouse has CONFIRMED your slot"*, and a driver token on the warehouse endpoint is refused (403). Say: *roles are in the token; a driver can never confirm a booking.* No replay exists for this scene: show `evidence/06-scenario-run/03-http-loop-with-warehouse.md` if the model is down.
+
 ## Fallbacks (all free, no network)
 - Whole scene 2: `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-5-final L4-three-trucks --tools --pause 2`
 - Scene 1: `... L2-vague-delay --tools`; scene 3: `... L6-no-slot --tools`; safety: `... ladder-run-8-safety-after L6-safety --tools`; appointment at risk: `... L5-appointment-at-risk --tools`; option disappears: `... L5-option-disappears --tools`.

@@ -1,0 +1,15 @@
+# The whole loop over the real HTTP routes with the real model, including the warehouse answering
+- **Date/time:** 2026-11-21 (snapshot clock 2026-08-04 10:15 IST)
+- **What we did:** `python scripts/http_smoke.py`: in-process FastAPI client, fresh database, throwaway secrets, the real model (`google/gemini-2.5-flash`), 15,945 tokens. Driver logs in with phone plus one-time code, chats three turns, the warehouse logs in, lists the request and confirms it, and the driver asks for news.
+- **What happened (statuses and replies from the run):**
+  - driver login: HTTP 200 (a token for DRV012); `/chat 1`: *"I have recorded your new ETA of 10:45 ... Here are some suggestions for Shipment SHP1012: 1. Dock D2, from 12:00 PM to 1:00 PM 2. Dock D1, 1:00 PM to 2:00 PM 3. Dock D2, 1:00 PM to 2:00 PM"*
+  - `/chat 2` ('Yes, the first option please'): *"Option 1 (Dock D2, 12:00 PM to 1:00 PM) is now held for a few minutes. Please reply YES to confirm."* `/chat 3` ('Yes, confirm it'): *"Your request for Dock D2, 12:00 PM to 1:00 PM has been sent to the warehouse. It is not confirmed until the warehouse approves it."*
+  - warehouse login: HTTP 200; list: *pending for SHP1012: Dock D2, 12:00 to 13:00*; confirm: `{'ok': True, 'status': 'CONFIRMED'}`.
+  - `/chat 4` ('any news?'): *"The warehouse has CONFIRMED your slot: Dock D2, 12:00 to 13:00."*
+  - role check: a driver token on the warehouse endpoint -> HTTP 403.
+- **Why it matters:** the loop was open until now: a driver's request went to the warehouse and nothing could answer it. Also the first time the real model ran through the HTTP routes with token authentication (every earlier real run used the service directly).
+- **Fix or guardrail:** roles in the token, role-protected warehouse and operations endpoints, notices to the driver (`chat_store.notify`), a lapse notice when a request expires unanswered.
+- **Re-test result:** 1 run, all steps HTTP 200 and the 403 as expected. Limits: one scripted driver and one request; the warehouse and ops secrets are demo-grade; the one-time code has no delivery channel; there is no warehouse or ops screen, only the API.
+- **Slide use:** 'the loop closes': the live demo can end with the warehouse confirming and the driver being told.
+- **Screenshot checklist:**
+  - [ ] screenshot: terminal output of `python scripts/http_smoke.py` -> evidence/06-scenario-run/03-http-smoke.png

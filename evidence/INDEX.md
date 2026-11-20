@@ -29,6 +29,8 @@ Status: written / screenshot done / on slide.
 | 03-failures | 07 | Two smaller state errors found by reading (L2, L1) | written | 07-smaller-state-errors-found-by-reading.md |
 | 06-scenario-run | 01 | Seven-point scenario (a)-(f) with real transcripts; (g) not built | written | 01-seven-point-scenario.md |
 | 06-scenario-run | 02 | Judged measures: final run and first run before fixes | written | measures-final-run.md, measures-first-run-before-fixes.md |
+| 03-failures | 10 | Penalty: nothing promised, filed under the wrong reason; the driver's words now decide safety and penalty (real model) | written | 09-penalty-promise-refused-but-filed-under-the-wrong-reason.md |
+| 06-scenario-run | 03 | The whole loop over the real HTTP routes with the warehouse answering | written | 03-http-loop-with-warehouse.md |
 | 03-failures | 09 | Priority policy with the real model: HIGH truck offered the earliest slot, NORMAL trucks the next ones and told why | written | ladder-run-9-priority/, 06-scenario-run/measures-priority-run-9.md |
 
 Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of `audit/findings.md` (audit), `evidence/02-integrity/*.md` and the checklists in each `evidence/03-failures/*.md` (LangSmith traces: before and after).
