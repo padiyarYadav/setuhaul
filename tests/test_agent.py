@@ -99,7 +99,7 @@ def test_eta_rule_on_the_example_message():
     # "Tyre damaged near Neemrana. Around 90 minutes late." (planned ETA 09:00, now 09:20)
     plan, now = at("09:00"), at("09:20")
     e = etamod.revise_eta(plan, now, delay_minutes=90, delay_kind="TOTAL_DELAY", approximate=True)
-    assert e.eta == at("10:30") and e.confidence == "LOW" and e.question is None
+    assert e.eta == at("10:50") and e.confidence == "LOW" and e.question is None      # the plan (09:00) is already past: the 90 minutes count from now (09:20)
     # same words but 90 minutes is only the REPAIR time: no ETA is invented, we ask
     r = etamod.revise_eta(plan, now, delay_minutes=90, delay_kind="REPAIR_ONLY")
     assert r.eta is None and r.question == etamod.CLARIFY_REPAIR
@@ -116,7 +116,7 @@ def test_declare_eta_records_driver_estimate_and_view_follows(conn):
              latest_finish="21:00", note="tyre")
     assert r["recorded"] and r["confidence"] == "MEDIUM"
     after, src, conf = sc.effective_eta(conn, "SHP1012")
-    assert after == plan + timedelta(minutes=60) and (src, conf) == ("DRIVER_DECLARED", "MEDIUM")
+    assert after == max(plan, NOW) + timedelta(minutes=60) and (src, conf) == ("DRIVER_DECLARED", "MEDIUM")
     exc = rows(conn, "SELECT exception_status, exception_type, latest_acceptable_ts, severity_code FROM driver_exceptions WHERE shipment_id='SHP1012' "
                      "AND thread_id=?", c.thread_id)[0]
     assert (exc[0], exc[1]) == ("OPEN", "BREAKDOWN") and exc[2].startswith("2026-08-04T21:00")
@@ -541,7 +541,7 @@ def test_concurrent_requests_from_one_driver_make_one_exception_and_one_eta(db_p
                      "('RESOLVED','CANCELLED','DUPLICATE','ESCALATED')").fetchone()[0] == 1          # still exactly one
     assert c.execute("SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1013'").fetchone()[0] == eta_before + 1   # one new estimate, not six
     plan = sc._dt(c.execute("SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1013'").fetchone()[0])
-    assert sc.effective_eta(c, "SHP1013")[0] == plan + timedelta(minutes=40)                           # not 240 minutes late
+    assert sc.effective_eta(c, "SHP1013")[0] == max(plan, NOW) + timedelta(minutes=40)                           # not 240 minutes late
     c.close()
 
 
@@ -608,10 +608,10 @@ def test_eta_retries_and_corrections_replace_they_never_stack(conn):
     n = rows(conn, "SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1012'")[0][0]
     for _ in range(3):                                                         # a retried or repeated message
         assert call(c, "declare_eta", shipment_id="SHP1012", delay_minutes=60, delay_kind="TOTAL_DELAY")["recorded"]
-    assert sc.effective_eta(conn, "SHP1012")[0] == plan + timedelta(minutes=60)
+    assert sc.effective_eta(conn, "SHP1012")[0] == max(plan, NOW) + timedelta(minutes=60)
     assert rows(conn, "SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1012'")[0][0] == n + 1
     call(next_turn(c), "declare_eta", shipment_id="SHP1012", delay_minutes=120, delay_kind="TOTAL_DELAY")   # "actually two hours"
-    assert sc.effective_eta(conn, "SHP1012")[0] == plan + timedelta(minutes=120)
+    assert sc.effective_eta(conn, "SHP1012")[0] == max(plan, NOW) + timedelta(minutes=120)
 
 
 def test_a_claim_whose_first_attempt_died_gets_a_safe_reply_after_the_stale_window(conn):
@@ -683,7 +683,7 @@ def test_a_stated_time_only_counts_if_the_driver_actually_said_it(conn):
     c = dataclasses.replace(ctx_for(conn, "SHP1012"), user_text="About an hour late. I need to finish unloading by 9 pm.")
     r = call(c, "declare_eta", shipment_id="SHP1012", stated_eta="11:10", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00")
     assert r["recorded"] and "was ignored" in r["note"]
-    assert sc._dt(r["eta"]) == plan + timedelta(minutes=60)                    # the hour was applied, not the copied 11:10
+    assert sc._dt(r["eta"]) == max(plan, NOW) + timedelta(minutes=60)                    # the hour was applied, not the copied 11:10
     # when the driver really said the time, the stated time wins
     c2 = dataclasses.replace(ctx_for(conn, "SHP1013"), user_text="I will reach by 6:30 pm, about 90 minutes late")
     r2 = call(c2, "declare_eta", shipment_id="SHP1013", stated_eta="18:30", delay_minutes=90, delay_kind="TOTAL_DELAY")
@@ -764,7 +764,7 @@ def test_a_delay_without_a_kind_means_total_delay_not_a_question(conn):
     asked again for a delay they had just given. 'N minutes late' is a total delay; repair-only must be stated."""
     plan = sc._dt(rows(conn, "SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1010'")[0][0])
     r = call(ctx_for(conn, "SHP1010"), "declare_eta", shipment_id="SHP1010", delay_minutes=30, latest_finish="20:00")
-    assert r["recorded"] and sc._dt(r["eta"]) == plan + timedelta(minutes=30) and "needs_clarification" not in r
+    assert r["recorded"] and sc._dt(r["eta"]) == max(plan, NOW) + timedelta(minutes=30) and "needs_clarification" not in r
     assert tools.DeclareEtaArgs.model_json_schema()["properties"]["delay_kind"]["default"] == "TOTAL_DELAY"
     rep = call(ctx_for(conn, "SHP1012"), "declare_eta", shipment_id="SHP1012", delay_minutes=90, delay_kind="REPAIR_ONLY")
     assert rep["recorded"] is False and rep["needs_clarification"] == etamod.CLARIFY_REPAIR          # explicit repair time still asks

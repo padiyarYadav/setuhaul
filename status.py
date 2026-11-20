@@ -1,0 +1,98 @@
+"""'What is my appointment status?' answered from the database, in code. Found when testing by hand: right after a hand-off the model said 'you do not
+have an appointment'. A status reply must never contradict the records, so for a plain status question the model is not asked at all: this module
+builds the answer from the appointment, the open hand-off and the ETA on file. Identity is the verified driver id."""
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import datetime
+
+import chat_store
+import console
+import db
+import scheduler as sc
+import tools
+
+HANDOFF_TEXT = {
+    "NO_FEASIBLE_SLOT": "no safe slot was available for you", "SAFETY": "a safety concern", "PENALTY_DISPUTE": "a penalty or charge question",
+    "DRIVER_REQUEST": "your request for a person", "CONTRADICTORY_DATA": "conflicting information that needs checking",
+    "REGULATED_LOAD": "a regulated load", "EMERGENCY": "an emergency", "OTHER": "a case that needs a person"}
+
+
+def _hm(ts: str) -> str:
+    return sc._dt(ts).strftime("%H:%M")
+
+
+def _slot(r) -> str:
+    return f"Dock {r['dock_code']}, {_hm(r['slot_start_ts'])} to {_hm(r['slot_end_ts'])}"
+
+
+def shipment_status(conn: sqlite3.Connection, driver_id: str, shipment_id: str, now: datetime, thread_id: str) -> list[str]:
+    """Plain sentences about ONE of this driver's shipments (the caller has already checked that it is theirs)."""
+    q = ("SELECT a.appointment_status, a.is_current, a.cancellation_reason, d.dock_code, s.slot_start_ts, s.slot_end_ts FROM appointments a "
+         "JOIN appointment_slots s ON s.slot_id=a.slot_id JOIN docks d ON d.dock_id=s.dock_id WHERE a.shipment_id=? ")
+    cur = conn.execute(q + "AND a.is_current=1 AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS') ORDER BY a.rowid DESC", (shipment_id,)).fetchone()
+    hold = conn.execute("SELECT d.dock_code, s.slot_start_ts, s.slot_end_ts, h.hold_expires_at FROM slot_holds h JOIN appointment_slots s ON s.slot_id=h.slot_id "
+                        "JOIN docks d ON d.dock_id=s.dock_id WHERE h.driver_id=? AND h.shipment_id=? AND h.hold_status='HELD' AND h.hold_expires_at>?",
+                        (driver_id, shipment_id, db.iso(now))).fetchone()
+    pend = conn.execute(q + "AND a.appointment_status='PENDING_CONFIRMATION' AND a.appointment_id LIKE 'APT-HLD-%' ORDER BY a.rowid DESC", (shipment_id,)).fetchone()
+    lines = []
+    if cur is not None:
+        label = {"CONFIRMED": "is confirmed", "PENDING_CONFIRMATION": "is waiting for the warehouse and is NOT confirmed yet", "IN_PROGRESS": "is in progress"}[cur["appointment_status"]]
+        lines.append(f"Your appointment ({_slot(cur)}) {label}.")
+    else:
+        old = conn.execute(q + "AND a.appointment_status IN ('CANCELLED','NO_SHOW','COMPLETED') ORDER BY a.rowid DESC", (shipment_id,)).fetchone()
+        if old is not None:
+            lines.append(f"You have no active appointment right now. Your earlier one ({_slot(old)}) is {old['appointment_status'].lower().replace('_', ' ')}.")
+        else:
+            lines.append("You have no appointment booked yet.")
+    if pend is not None and cur is None:
+        lines.append(f"A request for {_slot(pend)} is waiting for the warehouse. It is NOT confirmed yet.")
+    if hold is not None:
+        lines.append(f"{_slot(hold)} is held for you until {_hm(hold['hold_expires_at'])}. It is NOT booked until you confirm and the warehouse accepts.")
+    ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id="status")
+    lines += tools._appointment_problems(ctx, shipment_id)
+    ho = conn.execute("SELECT description FROM driver_exceptions WHERE driver_id=? AND shipment_id=? AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1",
+                      (driver_id, shipment_id)).fetchone()
+    if ho is not None:
+        lines.append(f"Your case is with the operations team ({HANDOFF_TEXT.get(console._reason(ho['description']), HANDOFF_TEXT['OTHER'])}). "
+                     "A person will follow up. No slot is promised until they do.")
+    eta, source, conf = sc.effective_eta(conn, shipment_id)
+    lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} ({source.lower().replace('_', ' ')}, {conf.lower()} confidence).")
+    return lines
+
+
+def reply(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: datetime) -> str:
+    notices = [f"{n['sender'].title()}: {chat_store.clean_notice(n['text'])}" for n in chat_store.unread_notices(conn, driver_id)]
+    ships = [r["shipment_id"] for r in conn.execute("SELECT shipment_id FROM shipments WHERE driver_id=? AND current_status NOT IN ('COMPLETED','CANCELLED') "
+                                                    "ORDER BY shipment_id", (driver_id,))]
+    th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=? AND driver_id=?", (thread_id, driver_id)).fetchone()
+    focus = th["shipment_id"] if th and th["shipment_id"] in ships else None
+    chosen = [focus] if focus else ships
+    out = list(notices)
+    if not chosen:
+        out.append("You have no active shipments.")
+    for sid in chosen:
+        block = shipment_status(conn, driver_id, sid, now, thread_id)
+        out.append((f"Shipment {sid}: " if len(chosen) > 1 else "") + " ".join(block))
+    return "\n\n".join(out)
+
+
+_GREET = re.compile(r"^(?:hi|hello|hey|namaste|sir|ji)\b[\s,.!]*", re.I)
+_WHOLE = tuple(re.compile(x, re.I) for x in (
+    r"^(?:what(?: is|'s|s)? )?(?:the )?(?:my )?(?:current )?(?:appointment |booking |slot )?(?:status|update)(?: of (?:my )?(?:appointment|booking|shipment|slot))?(?: please| now)?$",
+    r"^(?:any|is there any) (?:news|updates?)(?: please| now)?$",
+    r"^(?:what(?: is|'s|s)? )?my (?:appointment|booking|slot)(?: status)?(?: please| now)?$",
+    r"^where do i stand$", r"^what(?: is|'s|s) (?:happening|going on)(?: now)?$", r"^update me(?: please)?$", r"^kya hua$"))
+
+
+def is_status_question(text: str) -> bool:
+    """True ONLY when the whole message is a plain status question ('What is my appointment status?'). Anything with more in it (a delay, a change, a number,
+    a safety word, a request) goes to the assistant: this path must never swallow a real request. A message the safety or penalty classifier would catch is
+    never a status question, whatever else it says."""
+    import guardrails   # imported here: guardrails and status import each other's neighbours through tools
+    t = re.sub(r"\s+", " ", (text or "").strip())
+    if not t or len(t) > 100 or guardrails.classify_escalation(t) is not None:
+        return False
+    t = _GREET.sub("", t).strip(" ?.!,").strip()
+    return any(p.match(t) for p in _WHOLE)

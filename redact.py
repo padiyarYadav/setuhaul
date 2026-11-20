@@ -46,3 +46,37 @@ def redact_obj(obj):
     if isinstance(obj, (list, tuple)):
         return [redact_obj(v) for v in obj]
     return obj
+
+
+# ---- masking for people (ops and warehouse screens): keep the last 4 digits so a coordinator can tell two drivers apart, nothing more ------------------
+# any run of 10 to 13 digits with spaces or hyphens between them ('9876 543 210'): for people-facing masking only, where over-masking is harmless
+_LOOSE_PHONE = re.compile(r"(?<![\w:.\-])\+?\d(?:[\s\-]?\d){9,12}(?![\w])")
+_PHONE_PATTERNS = tuple(p for label, p in _PATTERNS if label == "PHONE")
+
+
+def mask_phone(raw: str | None) -> str | None:
+    """'+91-9000010012' -> '******0012'. Fewer than 4 digits -> fully masked. Names are not handled (phase two: Presidio)."""
+    if raw is None:
+        return None
+    digits = re.sub(r"\D", "", _ascii_digits(str(raw)))
+    return "******" + digits[-4:] if len(digits) >= 4 else "******"
+
+
+def mask_phones_in_text(text: str) -> str:
+    if not isinstance(text, str):
+        return text
+    t = _ascii_digits(text)
+    for pat in _PHONE_PATTERNS + (_LOOSE_PHONE,):
+        t = pat.sub(lambda m: mask_phone(m.group(0)), t)
+    return t
+
+
+def mask_phones_obj(obj):
+    """Mask every phone number inside nested structures; a key named *phone* is masked whole."""
+    if isinstance(obj, str):
+        return mask_phones_in_text(obj)
+    if isinstance(obj, dict):
+        return {k: (mask_phone(v) if "phone" in str(k).lower() and isinstance(v, (str, int)) else mask_phones_obj(v)) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [mask_phones_obj(v) for v in obj]
+    return obj

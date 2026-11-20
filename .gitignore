@@ -7,3 +7,4 @@ graphify-out/
 *.db
 *.zip
 SetuHaul_Data_Package/
+data/*.lock

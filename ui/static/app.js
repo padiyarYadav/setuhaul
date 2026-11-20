@@ -291,7 +291,7 @@ function showOps() {
       if (rec && typeof rec === "object") sections.append(kv(rec)); else sections.append(h("p", { class: "muted" }, "No hand-off record found."));
       panel.append(h("div", { class: "card col", style: "gap:16px" },
         h("div", { class: "row between" }, h("div", { class: "row" }, h("span", { class: "badge b-" + d.severity }, d.severity), h("span", { class: "tag" }, d.reason)), h("span", { class: "mono" }, d.shipment_id || "")),
-        h("div", { class: "row" }, h("span", { class: "mono" }, d.driver_id), d.driver_phone ? h("a", { href: "tel:" + String(d.driver_phone).replace(/[^+\d]/g, ""), class: "mono" }, d.driver_phone) : null),
+        h("div", { class: "row" }, h("span", { class: "mono" }, d.driver_id), d.driver_phone ? h("span", { class: "mono muted", title: "Masked: last 4 digits only" }, d.driver_phone) : null),
         h("p", { style: "margin:0" }, d.summary), h("h3", {}, "Hand-off record"), sections,
         h("details", {}, h("summary", {}, "Raw record"), h("pre", {}, JSON.stringify(rec, null, 2))),
         h("div", {}, h("label", {}, "Message to the driver"), note, cnt), h("div", { class: "row end" }, btn)));
