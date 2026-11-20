@@ -27,6 +27,7 @@ import clock
 import console
 import db
 import ratelimit
+import redact
 import service
 from llm import LLM, NotConfigured
 
@@ -250,7 +251,7 @@ class RejectIn(BaseModel):
 def _conn_call(fn, *args):
     conn = db.connect()
     try:
-        return fn(conn, *args)
+        return redact.mask_phones_obj(fn(conn, *args))   # warehouse and ops screens never receive a full phone number: last 4 digits only
     finally:
         conn.close()
 

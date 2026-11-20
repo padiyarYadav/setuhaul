@@ -11,6 +11,7 @@ import capacity
 import chat_store
 import db
 import guardrails
+import status as status_mod
 import tools
 import tracing
 import ui_state
@@ -44,11 +45,17 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
     status, names = "ok", []
     opts_before = ui_state.options_count(conn, thread_id)
     try:
-        reply = tracing.span("chat_turn", "chain", lambda: agent.run_turn(llm, ctx, chat_store.history(conn, thread_id), text),
+        if status_mod.is_status_question(text):
+            # a plain status question is answered from the records in code (appointment, open hand-off, ETA): the model is not asked, so it cannot contradict them
+            reply_text, names = status_mod.reply(conn, driver_id, thread_id, now), ["status_summary"]
+            reply = None
+        else:
+            reply = tracing.span("chat_turn", "chain", lambda: agent.run_turn(llm, ctx, chat_store.history(conn, thread_id), text),
                              inputs={"driver_message": text}, metadata={"driver_id": driver_id, "thread_id": thread_id})
-        reply_text, names = reply.text, [t["name"] for t in reply.tool_trace]
-        if capture is not None:
-            capture.extend(reply.tool_trace)
+        if reply is not None:
+            reply_text, names = reply.text, [t["name"] for t in reply.tool_trace]
+            if capture is not None:
+                capture.extend(reply.tool_trace)
     except Exception as e:  # noqa: BLE001 - provider outage, database error, bug: never strand the driver
         log.error("agent turn failed: %s", type(e).__name__)   # the type only: no message text, no driver data
         status, reply_text = "error", agent.FALLBACK

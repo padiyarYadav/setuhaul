@@ -300,15 +300,19 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
         # where the copied value came from.
         if stated.hour * 60 + stated.minute not in guardrails.minutes_in(ctx.user_text):
             stated, ignored_stated = None, True
+    said = etamod.parse_delay_minutes(ctx.user_text)
+    delay_minutes = a.delay_minutes
+    if said is not None and a.delay_kind != "REPAIR_ONLY" and stated is None and delay_minutes != said:
+        delay_minutes = said   # code reads the duration in the driver's own words ('1.5 hours' is 90): the model's number never wins over the text
     exc_type = {"BREAKDOWN": "BREAKDOWN", "TRAFFIC": "TRAFFIC", "WEATHER": "WEATHER"}.get(a.reason, "DELAY")
     fin_ts = db.iso(finish) if finish else None
     with _tx(ctx.conn):   # read-modify-write as one unit: two concurrent requests cannot create duplicate rows
         plan = sc._dt(sh["original_eta_ts"])   # "N minutes late" is measured against the plan: retries and corrections replace, never stack
-        est = etamod.revise_eta(plan, ctx.now, delay_minutes=a.delay_minutes, delay_kind=a.delay_kind, stated_eta=stated,
+        est = etamod.revise_eta(plan, ctx.now, delay_minutes=delay_minutes, delay_kind=a.delay_kind, stated_eta=stated,
                                 approximate=a.approximate)
         chat_store.set_thread(ctx.conn, ctx.thread_id, shipment_id=a.shipment_id, intent="REPORT_DELAY")
         prior = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
-        if est.eta is None and ignored_stated and a.delay_minutes is None:
+        if est.eta is None and ignored_stated and delay_minutes is None:
             # Found in the final run (L1): a driver who is NOT late only asked about slots, and the model 'declared' the ETA already on file
             # as if the driver had stated it, silently upgrading a low-confidence estimate to a driver-declared one. Nothing is recorded,
             # nothing blocks: the ETA on file stays and options remain available. A deadline the driver gave is still kept.
@@ -319,14 +323,14 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                                                "Only record an ETA when the driver says how late they are or when they will arrive.",
                     "eta_on_file": sc.effective_eta(ctx.conn, a.shipment_id)[0].isoformat()}
         if est.eta is None and finish is not None and prior is not None and prior["declared_eta_ts"] and not ignored_stated \
-                and a.delay_minutes is None:
+                and delay_minutes is None:
             # Found in the real run (L2): the driver only gave a finish time, and the call used to reset the case to 'needs information',
             # so the assistant asked again for a delay the driver had already given. Keep the ETA on record, just add the deadline.
             _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, latest_finish=fin_ts, description=(a.note or prior["description"]))
             return {"recorded": True, "eta": sc._dt(prior["declared_eta_ts"]).isoformat(), "confidence": "kept", "basis": "kept the earlier estimate; added the finish time",
                     "latest_finish": finish.isoformat(), "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
         if est.eta is None:  # nothing to record yet: ask the driver
-            _upsert_exception(ctx, sh, status="NEEDS_INFORMATION", exc_type=exc_type, delay_min=a.delay_minutes, latest_finish=fin_ts,
+            _upsert_exception(ctx, sh, status="NEEDS_INFORMATION", exc_type=exc_type, delay_min=delay_minutes, latest_finish=fin_ts,
                               description=(a.note or est.basis))
             return {"recorded": False, "needs_clarification": est.question, "basis": est.basis}
         # trust order: a driver never silently overrides what operations or the warehouse have put on file
@@ -334,7 +338,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
             "SELECT source_type, declared_eta_ts FROM eta_updates WHERE shipment_id=? AND source_type IN "
             "('WAREHOUSE_ESTIMATE','OPERATIONS_OVERRIDE') ORDER BY created_at DESC, rowid DESC LIMIT 1", (a.shipment_id,)).fetchone()
         if higher and sc._dt(higher["declared_eta_ts"]) != est.eta:
-            _upsert_exception(ctx, sh, status="NEEDS_INFORMATION", exc_type=exc_type, delay_min=a.delay_minutes,
+            _upsert_exception(ctx, sh, status="NEEDS_INFORMATION", exc_type=exc_type, delay_min=delay_minutes,
                               declared_eta=db.iso(est.eta), latest_finish=fin_ts,
                               description=(a.note or "driver ETA conflicts with ops ETA"))
             return {"recorded": False, "conflict": True, "current_eta": sc._dt(higher["declared_eta_ts"]).isoformat(),
@@ -353,7 +357,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                 "delay_reason_code,note,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (f"ETA-{uuid.uuid4().hex[:10]}", a.shipment_id, "DRIVER_DECLARED", ctx.driver_id, db.iso(est.eta), est.confidence,
                  a.reason, (a.note or est.basis)[:200], db.iso(stamp)))
-        _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=a.delay_minutes, declared_eta=db.iso(est.eta),
+        _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=delay_minutes, declared_eta=db.iso(est.eta),
                           latest_finish=fin_ts, description=(a.note or est.basis))
     out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis,
            "latest_finish": finish.isoformat() if finish else None, "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
@@ -487,6 +491,34 @@ def escalate_to_human(ctx: ToolContext, a: EscalateArgs) -> dict:
     return out
 
 
+def _refresh_handoff(ctx: ToolContext, exception_id: str, shipment_id: str | None, summary: str, reason_code: str) -> None:
+    """A repeated hand-off for the same open case: keep ONE case, update its details (newest summary, ETA on file, update count). No second row, no second email."""
+    row = ctx.conn.execute("SELECT description FROM driver_exceptions WHERE exception_id=?", (exception_id,)).fetchone()
+    new_desc = (row["description"] + f" | UPDATE {ctx.now.strftime('%H:%M')}: {summary}")[:900] if row else f"[{reason_code}] {UNTRUSTED}{summary}"   # the first summary is kept
+    if row and summary not in row["description"]:
+        ctx.conn.execute("UPDATE driver_exceptions SET description=? WHERE exception_id=?", (new_desc, exception_id))
+    msg = ctx.conn.execute("SELECT operational_message_id, message_body FROM operational_messages WHERE subject LIKE 'ESCALATION%' "
+                           "AND json_valid(message_body) AND json_extract(message_body, '$.handoff_id') = ? ORDER BY rowid DESC LIMIT 1", (exception_id,)).fetchone()
+    if msg:
+        try:
+            body = json.loads(msg["message_body"])
+        except ValueError:
+            return
+        body.setdefault("updates", []).append({"at": db.iso(ctx.now), "summary": UNTRUSTED + summary})   # the original summary stays in the record
+        body["summary"] = UNTRUSTED + summary
+        body["updated_at"] = db.iso(ctx.now)
+        body["update_count"] = int(body.get("update_count", 0)) + 1
+        if shipment_id:
+            try:
+                e, src, conf = sc.effective_eta(ctx.conn, shipment_id)
+                body["eta"] = {"time": e.isoformat(), "source": src, "confidence": conf}
+            except ValueError:
+                pass
+        ctx.conn.execute("UPDATE operational_messages SET message_body=? WHERE operational_message_id=?",
+                         (json.dumps(body, default=str, sort_keys=True), msg["operational_message_id"]))
+    chat_store.system_log(ctx.conn, ctx.thread_id, "handoff_refreshed", {"handoff_id": exception_id, "reason_code": reason_code}, ctx.now)
+
+
 def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, raw_summary: str, upgraded_from: str | None = None) -> dict:
     """The one place a hand-off is written (called by the tool, by list_options when no slot exists, and by the promise guardrail).
 
@@ -497,13 +529,15 @@ def _do_escalate(ctx: ToolContext, shipment_id: str | None, reason_code: str, ra
     sh = _own(ctx, a.shipment_id) if a.shipment_id else None
     summary = _clean(a.summary)
     with _tx(ctx.conn):   # one case, one hand-off, even if two requests escalate at once
-        # One hand-off per (thread, reason): a repeat of the SAME reason is a duplicate (whether or not the shipment was named this time), but a NEW
-        # reason is new information. A safety report after a 'no feasible slot' hand-off must still get its own critical hand-off and notification.
+        # One open hand-off per (driver, shipment, reason): a repeat of the SAME reason, in this thread or a later one, whether or not the shipment was
+        # named this time, REFRESHES the open case instead of creating a second one (ops saw older duplicates for SHP1012 and SHP1015). A NEW reason is
+        # new information: a safety report after a 'no feasible slot' hand-off still gets its own critical hand-off and notification.
         existing = ctx.conn.execute(
-            "SELECT exception_id FROM driver_exceptions WHERE driver_id=? AND thread_id=? AND exception_status='ESCALATED' AND description LIKE ? "
-            "AND (shipment_id IS ? OR shipment_id IS NULL OR ? IS NULL) ORDER BY rowid DESC LIMIT 1",
-            (ctx.driver_id, ctx.thread_id, f"[{a.reason_code}]%", a.shipment_id, a.shipment_id)).fetchone()
+            "SELECT exception_id FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED' AND description LIKE ? "
+            "AND (shipment_id IS ? OR shipment_id IS NULL OR (? IS NULL AND shipment_id = (SELECT shipment_id FROM chat_threads WHERE thread_id=?))) ORDER BY rowid DESC LIMIT 1",
+            (ctx.driver_id, f"[{a.reason_code}]%", a.shipment_id, a.shipment_id, ctx.thread_id)).fetchone()   # an unnamed shipment matches only unnamed cases or this thread's shipment, never another of the driver's
         if existing:
+            _refresh_handoff(ctx, existing["exception_id"], a.shipment_id, summary, a.reason_code)
             return {"escalated": True, "handoff_id": existing["exception_id"], "already": True,
                     "message_for_driver": SAFETY_MESSAGE if a.reason_code == "SAFETY" else "The operations team already has your case and will contact you."}
         ref, anchor_note = sh, None

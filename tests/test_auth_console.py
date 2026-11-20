@@ -268,7 +268,7 @@ def test_warehouse_lists_confirms_and_the_driver_is_told_once(client):
 def test_the_driver_is_told_about_the_warehouse_answer_at_the_start_of_their_next_reply(client):
     appt, drv, _ = make_request()
     client.post(f"/warehouse/requests/{appt}/confirm", json={}, headers=role_token("warehouse"))
-    assert client.post("/chat", json={"message": "any news?", "external_message_id": "n1"}, headers=drv_token(drv)).status_code == 200
+    assert client.post("/chat", json={"message": "thanks, I am on my way", "external_message_id": "n1"}, headers=drv_token(drv)).status_code == 200
     state = client.fake.calls[-1][1]["content"]
     assert "UNREAD NOTICES" in state and "CONFIRMED your slot" in state                   # the assistant is shown it, in the case state
     assert notices(drv) == []                                                              # and it is marked read once the reply is stored

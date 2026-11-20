@@ -10,6 +10,7 @@ from datetime import datetime
 import capacity as cap
 import chat_store
 import db
+import redact
 import scheduler as sc
 import tools
 
@@ -84,7 +85,7 @@ def list_handoffs(conn, limit: int = 50) -> list[dict]:
         f"SELECT e.exception_id, e.driver_id, e.shipment_id, e.severity_code, e.reported_at, e.description, d.phone FROM driver_exceptions e "
         f"LEFT JOIN drivers d ON d.driver_id=e.driver_id WHERE e.exception_status='ESCALATED' ORDER BY {SEVERITY_ORDER}, e.rowid DESC LIMIT ?", (limit,)).fetchall()
     return [{"handoff_id": r["exception_id"], "severity": r["severity_code"], "reason": _reason(r["description"]), "driver_id": r["driver_id"],
-             "driver_phone": r["phone"], "shipment_id": r["shipment_id"], "reported_at": r["reported_at"], "summary": r["description"]} for r in rows]
+             "driver_phone": redact.mask_phone(r["phone"]), "shipment_id": r["shipment_id"], "reported_at": r["reported_at"], "summary": r["description"]} for r in rows]
 
 
 def handoff_detail(conn, exception_id: str) -> dict | None:
