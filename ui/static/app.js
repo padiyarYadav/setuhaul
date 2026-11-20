@@ -107,20 +107,6 @@ function showLogin(msg, kind) {
 function route() { if (S.role === "driver") showChat(); else if (S.role === "warehouse") showWarehouse(); else if (S.role === "ops") showOps("handoffs"); else showLogin(); }
 
 // ---------------------------------------------------------------- driver chat
-var NUM = /^\s*(\d+)[.)]\s+(.+)$/;
-function parseReply(text) {
-  var opts = [], lines = String(text).split("\n"), prose = [];
-  lines.forEach(function (l) { var m = NUM.exec(l); if (m) opts.push({ n: m[1], text: m[2].trim() }); else prose.push(l); });
-  return { opts: opts, prose: prose.join("\n").trim() };
-}
-function classify(text) {
-  var t = text.toLowerCase();
-  // No CONFIRMED state here on purpose: model text must never turn a strip green. A confirmation is shown as the plain message.
-  if (/warehouse (has )?(rejected|declined|could not)|no longer available|has changed|is no longer|expired|lapsed|taken by another/.test(t)) return "CHANGED";
-  if (/sent to the warehouse|not confirmed until the warehouse|waiting for the warehouse/.test(t)) return "REQUESTED";
-  if (/(is now held|held option|holding|held for)/.test(t)) return "HELD";
-  return null;
-}
 function showChat() {
   var msgs = h("div", { class: "msgs" }), strip = h("div", {}), safety = h("div", {});
   var sending = false, latestCards = [], hold = null, tick = null;
@@ -138,40 +124,39 @@ function showChat() {
     strip.textContent = ""; strip.className = ""; if (tick) { clearInterval(tick); tick = null; }
     if (!hold) return;
     strip.className = "strip s-" + hold.state;
-    var label = { HELD: "Held for you (not a booking yet)", REQUESTED: "Sent to warehouse, waiting. Not confirmed yet", CHANGED: "This option changed" }[hold.state];
-    var timer = h("span", { class: "mono" });
-    strip.append(h("div", { class: "row between" }, h("strong", {}, label), hold.state === "HELD" || hold.state === "REQUESTED" ? timer : null));
-    if (hold.state === "CHANGED") strip.append(h("div", { class: "small" }, hold.note));
+    var label = { HELD: "Held for you (not a booking yet)", REQUESTED: "Sent to warehouse, waiting. Not confirmed yet", CONFIRMED: "Confirmed by warehouse", CHANGED: "This option changed" }[hold.state];
+    var timer = h("span", { class: "mono" }), timed = hold.seconds_left !== null && hold.seconds_left !== undefined && (hold.state === "HELD" || hold.state === "REQUESTED");
+    strip.append(h("div", { class: "row between" }, h("strong", {}, label), timed ? timer : null));
+    if (hold.dock) strip.append(h("div", { class: "small" }, "Dock " + hold.dock + ", " + hold.start + " to " + hold.end + " IST"));
+    if (hold.state === "CHANGED") strip.append(h("div", { class: "small" }, "The slot you held is no longer available. New options are above."));
     if (hold.state === "HELD") strip.append(h("div", { class: "row" },
-      h("button", { class: "btn ok", style: "flex:1", onclick: function () { send("Yes, confirm it"); } }, "Yes, confirm"),
-      h("button", { class: "btn", style: "flex:1", onclick: function () { send("Cancel the hold"); } }, "No, cancel")));
-    if (hold.state === "HELD" || hold.state === "REQUESTED") {
-      var left = (hold.state === "HELD" ? 300 : 1800) - Math.floor((Date.now() - hold.at) / 1000);
-      var paint = function () { var s = Math.max(0, left); timer.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); left--; if (left < -1 && tick) { clearInterval(tick); } };
+      h("button", { class: "btn ok flex1", onclick: function () { send("Yes, confirm it"); } }, "Yes, confirm"),
+      h("button", { class: "btn flex1", onclick: function () { send("Cancel the hold"); } }, "No, cancel")));
+    if (timed) {
+      var left = hold.seconds_left, t0 = Date.now();
+      var paint = function () { var s = Math.max(0, left - Math.floor((Date.now() - t0) / 1000)); timer.textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
       paint(); tick = setInterval(paint, 1000); S.timers.push(tick);
     }
   }
   function cardsFor(opts) {
     var made = opts.map(function (o) {
-      var parts = o.text.split(/,\s*(.+)/);
-      var b = h("button", { class: "opt", type: "button", onclick: function () { send("Option " + o.n); } },
-        h("div", { class: "col", style: "gap:2px" }, h("strong", {}, o.n + ". " + parts[0]), parts[1] ? h("span", { class: "mono muted" }, parts[1]) : null), h("strong", { style: "color:var(--primary)" }, "Select"));
-      return b;
+      return h("button", { class: "opt", type: "button", onclick: function () { send("Option " + o.number); } },
+        h("div", { class: "col gap2" }, h("strong", {}, o.number + ". Dock " + o.dock), h("span", { class: "mono muted" }, o.start + " to " + o.end + " IST")), h("strong", { class: "prim" }, "Select"));
     });
-    return made.concat([h("p", { class: "muted small", style: "margin:0" }, "These are suggestions. Nothing is reserved until you choose.")]);
+    return made.concat([h("p", { class: "muted small m0" }, "These are suggestions. Nothing is reserved until you choose.")]);
   }
   function onReply(r) {
-    var p = parseReply(r.reply);
-    latestCards.forEach(function (b) { b.disabled = true; });
-    var cards = p.opts.length ? cardsFor(p.opts) : null;
-    var w = bubble("bot", p.opts.length ? p.prose : r.reply, cards);
-    latestCards = cards ? cards.filter(function (c) { return c.tagName === "BUTTON"; }) : [];
-    var text = r.reply, st = classify(text);
-    if (/\b112\b/.test(text)) { safety.textContent = ""; safety.className = "safety"; safety.append(h("strong", {}, "If anyone is hurt or in danger, call 112 now."), h("a", { href: "tel:112" }, "Call 112")); }
-    if (/\b(a person|someone|our team|ops team|human)\b.*\b(follow|contact|call|reach|look)/i.test(text) || /escalat/i.test(text))
-      w.insertBefore(h("span", { class: "badge", style: "background:var(--pc);color:var(--opc)" }, "A person will contact you"), w.lastChild);
-    if (st) { var m = /Dock\s+\w+[^.\n]*?\d{1,2}[:.]\d{2}[^.\n]*/i.exec(text); hold = { state: st, at: Date.now(), note: m ? m[0] : p.prose.split("\n")[0] }; }
-    else if (p.opts.length) hold = null;
+    var opts = Array.isArray(r.options) ? r.options : [];
+    if (opts.length || r.hold) latestCards.forEach(function (b) { b.disabled = true; });   // old cards stay usable on a turn that changes nothing (e.g. a status question)
+    var cards = opts.length ? cardsFor(opts) : null;
+    var w = bubble("bot", r.reply, cards);
+    if (cards) latestCards = cards.filter(function (c) { return c.tagName === "BUTTON"; });
+    if (/\b112\b/.test(r.reply)) { safety.textContent = ""; safety.className = "safety"; safety.append(h("strong", {}, "If anyone is hurt or in danger, call 112 now."), h("a", { href: "tel:112" }, "Call 112")); }
+    var prev = hold;
+    hold = r.hold || null;
+    if (!hold && prev && prev.state === "HELD" && opts.length) hold = { state: "CHANGED" };   // the held slot is gone and new options came back
+    if (/escalat|a person will|someone will (contact|follow|call)/i.test(r.reply))   // cosmetic only
+      w.insertBefore(h("span", { class: "badge pcbg" }, "A person will contact you"), w.lastChild);
     drawStrip();
   }
   function send(text, id) {

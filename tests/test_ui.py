@@ -70,6 +70,6 @@ def test_ui_sends_no_identity_and_ops_gets_no_action_buttons():
     assert 'var canAct = S.role === "warehouse"' in js and 'h("span", { class: "muted small" }, "Read-only")' in js
 
 
-def test_confirmed_state_is_never_derived_from_model_text():
+def test_the_screen_draws_from_structured_fields_not_from_model_text():
     js = (ROOT / "ui" / "static" / "app.js").read_text()
-    assert '"CONFIRMED"' not in js
+    assert "parseReply" not in js and "classify" not in js and "r.hold" in js and "r.options" in js
