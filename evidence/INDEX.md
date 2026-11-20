@@ -34,3 +34,11 @@ Status: written / screenshot done / on slide.
 | 03-failures | 09 | Priority policy with the real model: HIGH truck offered the earliest slot, NORMAL trucks the next ones and told why | written | ladder-run-9-priority/, 06-scenario-run/measures-priority-run-9.md |
 
 Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of `audit/findings.md` (audit), `evidence/02-integrity/*.md` and the checklists in each `evidence/03-failures/*.md` (LangSmith traces: before and after).
+
+## Added on fix/eta-and-gaps-audit (2026-11-21)
+| Area | File | What it shows | Status |
+|---|---|---|---|
+| scenario | evidence/scenario-run/01-scripted-seven-point-run.md (`python scripts/scenario_run.py`) | the seven points of the brief, deterministic, code decisions only; point 7 shown as NOT BUILT | written; screenshot of the terminal pending |
+| integrity | evidence/integrity/01-concurrency-proof.txt | 8 drivers, one slot, through /chat, 30 repeats: one winner, no 500; the flaky first version and its cause | written; screenshot pending |
+| metrics | evidence/metrics.md (`python scripts/metrics_from_db.py --db ...`) | the judged measures computed from the database alone | written (small sample, stated) |
+| guardrails | evidence/guardrails/01-adversarial-before-after.md (`python scripts/guardrail_demo.py`) | four attacks: landed with the guard switched off, blocked with it on | written; screenshot pending |

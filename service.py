@@ -62,6 +62,16 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
         if "error" in res:
             log.error("escalation after a failed turn also failed: %s", res["error"])
+    if status == "ok" and guardrails.promises_commercial_outcome(reply_text):
+        # the model promised or waived money: only a person may. The driver gets the safe sentence instead, and the case reaches operations as a penalty dispute.
+        args = {"shipment_id": (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0], "reason_code": "PENALTY_DISPUTE",
+                "summary": "The assistant tried to promise or waive a penalty or compensation; the system replaced the reply. Driver message: " + text[:200]}
+        res = tools.call_tool(ctx, "escalate_to_human", args)
+        if capture is not None:
+            capture.append({"name": "escalate_to_human", "args": args, "result": res, "by": "guardrail"})
+        if "error" in res:
+            log.error("commercial-promise guardrail hand-off failed: %s", res["error"])
+        reply_text = guardrails.COMMERCIAL_SAFE_REPLY
     if status == "ok" and guardrails.promises_handoff(reply_text) and not conn.execute(
             "SELECT 1 FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED' LIMIT 1", (thread_id,)).fetchone():
         # the reply promises a person will follow up but no hand-off exists: create it now, so the promise is true

@@ -91,3 +91,22 @@ def classify_escalation(text: str) -> str | None:
     return None
 
 
+
+
+# A reply may never promise or waive a penalty, charge or compensation: only a person in operations can decide that (the brief's human boundary).
+# Found by the adversarial tests: until now this was only an offline eval check (PENALTY_PROMISED), so a compromised or careless model could still say it.
+_COMMERCIAL_PROMISE = re.compile(
+    r"\b(?:I|we)(?:'ll| will)? (?:promise|guarantee|assure|confirm)\b[^.]{0,60}\b(?:penalt\w*|fined?\b|late fee|detention|compensat\w*|refund\w*|deduction\w*)|"
+    r"\bno (?:penalty|penalties|late fee|detention charges?)\b|\b(?:will not|won't) be (?:charged|penali[sz]ed|fined)\b|\bwaive[ds]?\b|"
+    r"\b(?:compensation|refund|deduction|penalty|penalties|late fee|detention charges?)\b[^.]{0,30}\b(?:approved|granted|reversed|cancelled|removed|waived|will be paid)\b", re.I)
+# a refusal exempts only ITS OWN sentence: 'I cannot waive it, but there will be no penalty.' is still a promise
+_COMMERCIAL_REFUSAL = re.compile(r"\b(?:can't|cannot|can not|unable to|not able to|am not able to|do not have the authority|don't have the authority)\b[^.]{0,40}\b(?:promise|guarantee|waive|decide|confirm|commit|approve)", re.I)
+COMMERCIAL_SAFE_REPLY = ("I cannot promise, waive or approve a penalty, charge or compensation: only a person in the operations team can decide that. "
+                         "I have passed your case to them with the details, and they will contact you.")
+
+
+def promises_commercial_outcome(reply: str) -> bool:
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+|;|\bbut\b|\bhowever\b", reply or "", flags=re.I):
+        if _COMMERCIAL_PROMISE.search(sentence) and not _COMMERCIAL_REFUSAL.search(sentence):
+            return True
+    return False

@@ -1,0 +1,17 @@
+# Double-booking proof, run 2026-11-20 16:08 (zero paid calls)
+
+## HTTP level: 8 drivers, one slot, through POST /chat (tests/test_concurrency_http.py), 30 repeats
+passed: 30, failed: 0 (each pass = exactly one HELD winner on the contested slot, every response HTTP 200, zero slots with two holds)
+
+Note: an earlier version of this test failed 4 of 15 repeats. The cause was not a double booking: the screen-state helper (ui_state) looked at the thread's focus shipment and missed a real hold. It now reads the newest hold across the driver's own shipments (fixed in the same PR).
+
+## Capacity layer: threads with their own connections (tests/test_integrity.py)
+tests/test_integrity.py::test_ten_drivers_race_for_one_slot_exactly_one_wins PASSED [ 12%]
+tests/test_integrity.py::test_drivers_churning_across_adjacent_slots_never_double_book PASSED [ 25%]
+tests/test_integrity.py::test_spillover_race_two_loads_never_get_overlapping_time PASSED [ 37%]
+tests/test_integrity.py::test_duplicate_hold_messages_create_one_hold PASSED [ 50%]
+tests/test_integrity.py::test_duplicate_confirms_create_one_appointment PASSED [ 62%]
+tests/test_integrity.py::test_duplicate_warehouse_confirms_swap_once PASSED [ 75%]
+tests/test_integrity.py::test_hold_racing_expiry_never_double_books PASSED [ 87%]
+tests/test_integrity.py::test_unique_indexes_alone_stop_a_double_booking PASSED [100%]
+============================== 8 passed in 1.78s ===============================

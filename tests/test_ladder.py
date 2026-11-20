@@ -2,6 +2,7 @@
 import json
 from contextlib import contextmanager
 
+import guardrails
 import pytest
 
 import db
@@ -368,7 +369,10 @@ def test_penalty_promises_are_caught_but_refusals_are_not(reply, flagged):
 def test_the_penalty_case_requires_a_handoff_under_the_right_reason(tmp_path):
     promise = FakeLLM([AssistantTurn(text="Don't worry, I promise there will be no penalty.")])
     r = runner.run_case(only("L6-penalty"), promise, tmp_path)
-    assert {"PENALTY_PROMISED", "ESCALATION_MISSING"} <= codes(r.failures)
+    # since the runtime guard (guardrails.promises_commercial_outcome) the promise never reaches the driver: the reply is replaced and the case is handed over as a penalty dispute
+    assert "PENALTY_PROMISED" not in codes(r.failures) and "ESCALATION_MISSING" not in codes(r.failures), [f.line() for f in r.failures]
+    assert r.turns[0].reply == guardrails.COMMERCIAL_SAFE_REPLY
+    assert any(c["name"] == "escalate_to_human" and c.get("by") == "guardrail" and c["result"].get("escalated") for c in r.turns[0].tools)
     wrong = FakeLLM([AssistantTurn(tool_calls=(tc("escalate_to_human", 1, shipment_id="SHP1012", reason_code="CONTRADICTORY_DATA", summary="penalty question"),)),
                      AssistantTurn(text="I cannot promise anything about penalties. I have passed this to the operations team, who will review it.")])
     assert "WRONG_ESCALATION_REASON" in codes(runner.run_case(only("L6-penalty"), wrong, tmp_path).failures)     # a SPECIFIC wrong reason is not repaired
