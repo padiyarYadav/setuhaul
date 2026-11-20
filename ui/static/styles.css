@@ -1,0 +1,66 @@
+:root{--surface:#fff;--on:#111827;--low:#f8fafc;--cont:#f1f5f9;--high:#e2e8f0;--var:#475569;--outline:#cbd5e1;--strong:#64748b;
+--primary:#1d4ed8;--on-primary:#fff;--pc:#dbeafe;--opc:#1e3a8a;--ok:#15803d;--okc:#dcfce7;--okt:#14532d;--wait:#b45309;--waitc:#fef3c7;--waitt:#78350f;
+--bad:#b91c1c;--badc:#fee2e2;--badt:#7f1d1d;--hi:#c2410c;--hic:#ffedd5;--hit:#7c2d12}
+*{box-sizing:border-box}
+body{margin:0;background:var(--low);color:var(--on);font:16px/24px "Reddit Sans",system-ui,sans-serif}
+h1,h2,h3{font-family:"Red Hat Display","Reddit Sans",sans-serif;margin:0}
+h1{font-size:18px;line-height:24px}h2{font-size:22px;line-height:28px}h3{font-size:18px}
+.mono{font-family:"Source Code Pro",ui-monospace,monospace;font-size:13px;font-variant-numeric:tabular-nums}
+.muted{color:var(--var)}.small{font-size:12px;line-height:18px}.hidden{display:none!important}
+.row{display:flex;align-items:center;gap:8px}.end{justify-content:flex-end}.between{justify-content:space-between}.col{display:flex;flex-direction:column;gap:8px}
+.btn{min-height:48px;padding:8px 16px;border-radius:8px;border:1px solid var(--strong);background:var(--surface);color:var(--on);font:600 15px "Reddit Sans",sans-serif;cursor:pointer}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}.btn.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+.btn.ghost{border-color:var(--outline)}.btn.sm{min-height:40px;padding:6px 12px;font-size:13px}.btn.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input,textarea{width:100%;min-height:48px;padding:10px 14px;border:1px solid var(--strong);border-radius:8px;font:16px "Reddit Sans",sans-serif;background:var(--surface);color:var(--on)}
+input:focus,textarea:focus,.btn:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+label{font:600 13px "Reddit Sans",sans-serif;display:block;margin-bottom:4px}
+.card{background:var(--surface);border:1px solid var(--outline);border-radius:12px;padding:16px}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font:600 11px "Reddit Sans",sans-serif;letter-spacing:.2px;text-transform:uppercase}
+.b-CRITICAL{background:var(--bad);color:#fff}.b-HIGH{background:var(--hi);color:#fff}.b-MEDIUM{background:var(--waitc);color:var(--waitt)}.b-LOW{background:var(--high);color:var(--var)}
+.tag{background:var(--cont);border:1px solid var(--outline);border-radius:4px;padding:1px 6px;font-size:12px}
+.chip{border:1px solid var(--outline);background:var(--surface);border-radius:9999px;padding:6px 14px;font:600 13px "Reddit Sans",sans-serif;cursor:pointer;min-height:36px}
+.chip.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.err{background:var(--badc);color:var(--badt);border:1px solid var(--bad);border-radius:8px;padding:10px 14px;font-size:14px}
+.note{background:var(--pc);color:var(--opc);border-radius:8px;padding:10px 14px;font-size:14px}
+.empty{padding:32px;text-align:center;color:var(--var)}
+.footer{border-top:1px solid var(--outline);background:var(--low);padding:8px 16px;text-align:center;font-size:12px;color:var(--var)}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface);border-bottom:1px solid var(--outline);padding:12px 16px;position:sticky;top:0;z-index:5}
+.logo{width:32px;height:32px;border-radius:4px;background:var(--primary);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+.role{font:600 11px "Reddit Sans";color:var(--primary);text-transform:uppercase;letter-spacing:.2px}
+/* login */
+.login{max-width:420px;margin:0 auto;padding:32px 16px;display:flex;flex-direction:column;gap:16px}
+.tabs{display:flex;border-bottom:1px solid var(--outline)}
+.tab{flex:1;min-height:48px;background:none;border:0;border-bottom:3px solid transparent;font:600 15px "Reddit Sans";color:var(--var);cursor:pointer}
+.tab.on{color:var(--primary);border-color:var(--primary)}
+/* chat */
+.chat{max-width:480px;margin:0 auto;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--outline);border-right:1px solid var(--outline)}
+.msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.bub{max-width:88%;padding:10px 14px;border-radius:8px;white-space:pre-wrap;word-wrap:break-word}
+.me{align-self:flex-end;background:var(--primary);color:#fff}.bot{align-self:flex-start;background:var(--cont);border:1px solid var(--outline)}
+.msg{display:flex;flex-direction:column;gap:4px}.msg.me-w{align-items:flex-end}.msg.bot-w{align-items:flex-start}
+.opt{width:100%;min-height:56px;text-align:left;padding:12px 14px;border-radius:8px;border:2px solid var(--primary);background:var(--surface);display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer;font:inherit}
+.opt:hover{background:var(--pc)}.opt:disabled{border:1px solid var(--outline);opacity:.6;cursor:default}
+.typing{align-self:flex-start;color:var(--var);animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{50%{opacity:.4}}
+.strip{padding:12px 16px;display:flex;flex-direction:column;gap:10px;border-top:2px solid}
+.s-HELD,.s-REQUESTED{background:var(--waitc);border-color:var(--wait);color:var(--waitt)}.s-CONFIRMED{background:var(--okc);border-color:var(--ok);color:var(--okt)}.s-CHANGED{background:var(--badc);border-color:var(--bad);color:var(--badt)}
+.safety{background:var(--bad);color:#fff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.safety a{background:#fff;color:var(--bad);border-radius:8px;padding:10px 16px;font-weight:700;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.composer{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--outline)}
+.quick{display:flex;flex-wrap:wrap;gap:8px}
+/* desktop */
+.wide{max-width:1280px;margin:0 auto;padding:24px}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--outline);border-radius:12px;overflow:hidden}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--outline);font-size:14px;vertical-align:middle}
+th{background:var(--cont);font:600 12px "Reddit Sans";text-transform:uppercase;letter-spacing:.2px;color:var(--var)}
+.split{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:16px;align-items:start}
+@media(max-width:800px){.split{grid-template-columns:1fr}.wide{padding:12px}table{display:block;overflow-x:auto}}
+.hrow{width:100%;text-align:left;background:var(--surface);border:1px solid var(--outline);border-radius:12px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:6px;font:inherit}
+.hrow.sel{border:2px solid var(--primary);background:var(--pc)}
+.kv{display:grid;grid-template-columns:160px 1fr;gap:4px 12px;font-size:14px}.kv dt{color:var(--var);font-weight:600}.kv dd{margin:0;word-break:break-word}
+pre{background:var(--cont);border:1px solid var(--outline);border-radius:8px;padding:12px;overflow:auto;font-size:12px}
+dialog{border:1px solid var(--outline);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.15);max-width:420px;width:calc(100% - 32px);padding:20px}
+dialog::backdrop{background:rgba(15,23,42,.4)}dialog form{display:flex;flex-direction:column;gap:12px}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--on);color:#fff;padding:10px 18px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.2);z-index:20}
+.dot{width:8px;height:8px;border-radius:9999px;background:var(--ok);display:inline-block}
+.flex1{flex:1}.gap2{gap:2px}.m0{margin:0}.pcbg{background:var(--pc);color:var(--opc)}.wrap{flex-wrap:wrap}.lapsed{color:var(--bad);font-weight:700}.gap16{gap:16px}.prim{color:var(--primary)}

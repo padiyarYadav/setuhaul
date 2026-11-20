@@ -18,7 +18,8 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import auth
@@ -61,6 +62,21 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SetuHaul exception service", version=VERSION, lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
+
+
+# ---- the small web UI (plain files in ui/, no build step) -------------------------------------------------------------------------
+UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+UI_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+          "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+@app.get("/app", include_in_schema=False)
+def ui_page():
+    return FileResponse(os.path.join(UI_DIR, "index.html"), headers={"Content-Security-Policy": UI_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
+if os.path.isdir(os.path.join(UI_DIR, "static")):
+    app.mount("/app/static", StaticFiles(directory=os.path.join(UI_DIR, "static"), html=False), name="ui")   # only ui/static is public
 
 
 @functools.lru_cache(maxsize=1)
