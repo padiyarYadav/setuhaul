@@ -5,3 +5,5 @@ graphify-out/
 *.db-wal
 *.db-shm
 *.db
+*.zip
+SetuHaul_Data_Package/

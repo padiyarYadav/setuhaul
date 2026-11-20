@@ -13,6 +13,7 @@ import db
 import guardrails
 import tools
 import tracing
+import ui_state
 from llm import LLM
 
 log = logging.getLogger("setuhaul.service")
@@ -41,6 +42,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
     ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id=ref,
                             turn_key=external_message_id or ref, user_text=text)
     status, names = "ok", []
+    opts_before = ui_state.options_count(conn, thread_id)
     try:
         reply = tracing.span("chat_turn", "chain", lambda: agent.run_turn(llm, ctx, chat_store.history(conn, thread_id), text),
                              inputs={"driver_message": text}, metadata={"driver_id": driver_id, "thread_id": thread_id})
@@ -76,4 +78,9 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             chat_store.mark_notices_read(conn, shown_notices)
         except sqlite3.Error as e:
             log.error("could not mark notices read: %s", type(e).__name__)
-    return {"thread_id": thread_id, "status": status, "reply": reply_text, "tools": names}
+    try:   # facts for the screen, read from the database (never from the reply text); a failure here must not lose the reply
+        facts = ui_state.structured(conn, driver_id, thread_id, now, opts_before)
+    except sqlite3.Error as e:
+        log.error("could not read screen state: %s", type(e).__name__)
+        facts = {"options": [], "hold": None}
+    return {"thread_id": thread_id, "status": status, "reply": reply_text, "tools": names, **facts}
