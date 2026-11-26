@@ -10,3 +10,8 @@ def active_trip_statuses() -> tuple[str, ...]:
     raw = os.environ.get("SETUHAUL_ACTIVE_TRIP_STATUSES", "")
     parts = tuple(p.strip().upper() for p in raw.split(",") if p.strip())
     return parts or DEFAULT_ACTIVE_TRIP_STATUSES
+
+
+def reconcile_enabled() -> bool:
+    """Bad-data reconciliation on every chat turn (class guidance item 6). Default on; set SETUHAUL_RECONCILE=off to stop it (the ops endpoint and the script still work)."""
+    return os.environ.get("SETUHAUL_RECONCILE", "on").strip().lower() not in ("off", "0", "false", "no")

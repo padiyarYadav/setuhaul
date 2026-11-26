@@ -28,6 +28,7 @@ import clock
 import console
 import db
 import ratelimit
+import reconcile
 import redact
 import service
 import trips
@@ -295,6 +296,13 @@ def warehouse_reject(body: RejectIn, appointment_id: str = Path(pattern=ID_RE), 
 # ---- operations ------------------------------------------------------------------------------------------------------------------
 class ResolveIn(BaseModel):
     note: str = Field(min_length=1, max_length=300)
+
+
+@app.post("/ops/reconcile")
+def ops_reconcile(_: auth.Principal = Depends(require("ops"))):
+    """Run the bad-data sweep now (manual trigger, ops only): release lapsed pending requests, reject unusable ones, flag confirmed appointments that cannot work and
+    propose replacements for warehouse approval. Idempotent. Returns what it did."""
+    return {"actions": _conn_call(reconcile.run_all, clock.now())}
 
 
 @app.get("/ops/handoffs")

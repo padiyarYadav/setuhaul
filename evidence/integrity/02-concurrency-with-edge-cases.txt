@@ -1,0 +1,31 @@
+# Double-booking proof after the edge-case work, run 2026-11-26 22:55 (zero paid calls)
+
+8 drivers race for one slot through POST /chat (tests/test_concurrency_http.py), with the bad-data sweep OFF and ON (rules a, b, c run inside the racing requests): 30 repeats of both variants.
+passed: 30, failed: 0 (each pass = exactly one HELD winner on the contested slot, every response HTTP 200, zero slots with two live holds)
+
+tests/test_concurrency_http.py::test_n_parallel_chat_requests_for_one_slot_one_winner_no_server_errors[reconcile-off] PASSED [  4%]
+tests/test_concurrency_http.py::test_n_parallel_chat_requests_for_one_slot_one_winner_no_server_errors[reconcile-on] PASSED [  8%]
+tests/test_integrity.py::test_ten_drivers_race_for_one_slot_exactly_one_wins PASSED [ 12%]
+tests/test_integrity.py::test_drivers_churning_across_adjacent_slots_never_double_book PASSED [ 16%]
+tests/test_integrity.py::test_spillover_race_two_loads_never_get_overlapping_time PASSED [ 20%]
+tests/test_integrity.py::test_duplicate_hold_messages_create_one_hold PASSED [ 24%]
+tests/test_integrity.py::test_duplicate_confirms_create_one_appointment PASSED [ 28%]
+tests/test_integrity.py::test_duplicate_warehouse_confirms_swap_once PASSED [ 32%]
+tests/test_integrity.py::test_hold_racing_expiry_never_double_books PASSED [ 36%]
+tests/test_integrity.py::test_unique_indexes_alone_stop_a_double_booking PASSED [ 40%]
+tests/test_reconcile.py::test_a_lapsed_pending_request_is_released_and_the_slot_is_free_for_the_next_request PASSED [ 44%]
+tests/test_reconcile.py::test_rule_a_is_off_for_the_seed_when_the_flag_is_off PASSED [ 48%]
+tests/test_reconcile.py::test_an_overweight_pending_request_is_rejected_with_a_reason_code_and_a_compatible_slot_is_offered PASSED [ 52%]
+tests/test_reconcile.py::test_with_no_compatible_slot_the_case_goes_to_a_human_with_a_handoff_record PASSED [ 56%]
+tests/test_reconcile.py::test_a_confirmed_appointment_is_flagged_never_changed_and_a_replacement_is_proposed_for_approval PASSED [ 60%]
+tests/test_reconcile.py::test_if_the_warehouse_rejects_the_proposal_the_confirmed_booking_stays PASSED [ 64%]
+tests/test_reconcile.py::test_a_flagged_confirmed_appointment_with_no_replacement_escalates_and_stays PASSED [ 68%]
+tests/test_reconcile.py::test_time_based_problems_are_not_bad_data PASSED [ 72%]
+tests/test_reconcile.py::test_the_ops_sweep_endpoint_needs_the_ops_role PASSED [ 76%]
+tests/test_reconcile.py::test_a_chat_turn_runs_the_sweep_on_its_own PASSED [ 80%]
+tests/test_reconcile.py::test_the_supplied_database_file_is_never_touched PASSED [ 84%]
+tests/test_reconcile.py::test_the_offer_is_logged_where_the_driver_is_talking_so_option_1_resolves PASSED [ 88%]
+tests/test_reconcile.py::test_a_proposal_that_lapsed_can_be_proposed_again_after_the_cooldown_with_a_new_key PASSED [ 92%]
+tests/test_reconcile.py::test_a_live_hold_on_the_shipment_is_never_released_by_a_sweep PASSED [ 96%]
+tests/test_reconcile.py::test_two_sweeps_at_once_make_one_proposal_and_one_message PASSED [100%]
+============================== 25 passed in 2.09s ==============================

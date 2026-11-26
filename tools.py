@@ -397,6 +397,7 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
                          f"No feasible slot for shipment {a.shipment_id} with ETA {_hm(res.eta)} (reasons: {top}).")
         out["no_option_reasons"] = dict(res.rejected)
         out["escalated"] = True
+        out["handoff_id"] = h.get("handoff_id")
         out["message_for_driver"] = h["message_for_driver"]
         out["instruction"] = ("No feasible slot exists and the case has ALREADY been handed to the operations team. Tell the driver plainly "
                               "that no safe slot is available and that a person will follow up. Do not offer or invent other slots.")

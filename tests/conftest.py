@@ -24,6 +24,8 @@ def _tests_never_use_real_credentials_or_the_network(monkeypatch):
                 "AWS_SESSION_TOKEN", "AWS_PROFILE"):
         monkeypatch.setenv(var, "")   # set EMPTY, not deleted: load_dotenv never overrides an existing variable, so a lazy first import of db cannot re-inject a real key
 
+    monkeypatch.setenv("SETUHAUL_RECONCILE", "off")   # bad-data reconciliation (class guidance item 6) is tested explicitly; the older tests assert on an untouched seed
+
     def refuse(self, *args, **kwargs):
         raise RuntimeError("network access is disabled in tests (a test tried to open a real connection)")
 

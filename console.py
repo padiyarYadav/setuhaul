@@ -44,7 +44,9 @@ def list_requests(conn: sqlite3.Connection, now: datetime) -> list[dict]:
         expires = booked + cap.PENDING_TTL
         out.append({"appointment_id": r["appointment_id"], "shipment_id": r["shipment_id"], "slot": _slot_text(conn, r["slot_id"]),
                     "priority": r["priority_code"], "perishable": bool(r["reefer"]), "requested_at": booked.isoformat(), "expires_at": expires.isoformat(),
-                    "lapsed": expires <= now, "replaces_existing": bool(r["replaced_appointment_id"])})
+                    "lapsed": expires <= now, "replaces_existing": bool(r["replaced_appointment_id"]),
+                    "system_proposal": (lambda m: m["subject"] if m else None)(conn.execute("SELECT subject FROM operational_messages WHERE appointment_id=? AND subject LIKE 'PROPOSED CHANGE%' "
+                                                                                           "ORDER BY rowid DESC LIMIT 1", (r["appointment_id"],)).fetchone())})
     return out
 
 
