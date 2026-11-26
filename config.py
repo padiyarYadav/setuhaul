@@ -39,6 +39,7 @@ def check_startup() -> None:
     _int_env("SETUHAUL_HOLD_TTL_NORMAL_MIN", 10, 1, 120)    # both are checked, whichever mode is on
     _int_env("SETUHAUL_HOLD_TTL_SPIKE_MIN", 5, 1, 120)
     clarify_limit()
+    batch_window_minutes()
     _ownership_map()          # a malformed ownership entry or timeout stops the start, not the first booking
     pending_ttl_minutes()
     if env() != "prod":
@@ -119,3 +120,8 @@ def hold_ttl_minutes() -> int:
 def clarify_limit() -> int:
     """Clarifying follow-ups allowed before the case goes to a human (class guidance: at most 2)."""
     return _int_env("SETUHAUL_CLARIFY_LIMIT", 2, 1, 5)
+
+
+def batch_window_minutes() -> int:
+    """Requests contend only inside this window (SETUHAUL_BATCH_WINDOW_MIN, default 5 minutes; class guidance item 7)."""
+    return _int_env("SETUHAUL_BATCH_WINDOW_MIN", 5, 1, 120)
