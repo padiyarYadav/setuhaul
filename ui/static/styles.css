@@ -84,3 +84,5 @@ dialog::backdrop{background:rgba(15,23,42,.4)}dialog form{display:flex;flex-dire
 .fl-fac{width:16px;height:16px;background:var(--primary);border:2px solid #fff;border-radius:3px;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .b-OK{background:var(--okc);color:var(--okt)}
 select{min-height:40px;padding:6px 10px;border:1px solid var(--strong);border-radius:8px;background:var(--surface);font:inherit;width:100%}
+
+.scroll{overflow-x:auto;max-width:100%}th{text-align:left;padding:8px 10px;font:600 12px "Reddit Sans",sans-serif;white-space:nowrap}td{padding:6px 10px;border-top:1px solid var(--outline);vertical-align:top}td.editable{cursor:pointer;background:var(--surface-low,#f4f4f8)}td.editable:hover{outline:1px dashed var(--primary)}meter{width:120px;height:12px}.btn.sm{min-height:32px}

@@ -51,6 +51,9 @@ def check_startup() -> None:
     pending_ttl_minutes()
     if env() != "prod":
         return
+    if len(os.environ.get("ADMIN_PASSWORD", "")) < 12:
+        raise RuntimeError("SETUHAUL_ENV=prod requires ADMIN_PASSWORD (12+ characters, in deploy/.env): it is the default admin login, like AUTH_SECRET. "
+                           "ADMIN_USERNAME defaults to 'admin'.")
     from datetime import datetime
     start = os.environ.get("SETUHAUL_DEMO_START", "").strip()
     if not start:

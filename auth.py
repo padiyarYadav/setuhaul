@@ -143,3 +143,10 @@ def check_staff(accounts: dict, username: str, password: str) -> str | None:
     _, got = hash_password(password, bytes.fromhex(salt))
     ok = hmac.compare_digest(got.encode(), digest.encode())
     return role if ok and role else None
+
+
+def check_bootstrap_admin(username: str, password: str, env_user: str, env_password: str) -> bool:
+    """The default admin from ADMIN_USERNAME / ADMIN_PASSWORD (environment only, like AUTH_SECRET). Both comparisons always run (no hint which part was wrong)."""
+    u = hmac.compare_digest(username.encode(), env_user.encode())
+    p = hmac.compare_digest(password.encode(), env_password.encode())
+    return bool(u and p and len(env_password) >= 12)

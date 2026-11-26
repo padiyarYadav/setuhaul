@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 import auth
 import clock
+import cms
 import config
 import console
 import db
@@ -64,10 +65,10 @@ def reset_limits() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    secrets_in_use = {k: os.environ.get(k, "") for k in ("AUTH_SECRET", "WAREHOUSE_SECRET", "OPS_SECRET")}
+    secrets_in_use = {k: os.environ.get(k, "") for k in ("AUTH_SECRET", "WAREHOUSE_SECRET", "OPS_SECRET", "ADMIN_PASSWORD")}
     set_ones = [v for v in secrets_in_use.values() if v]
     if len(set_ones) != len(set(set_ones)):   # equal secrets would be privilege escalation by configuration
-        raise RuntimeError("AUTH_SECRET, WAREHOUSE_SECRET and OPS_SECRET must all be different")
+        raise RuntimeError("AUTH_SECRET, WAREHOUSE_SECRET, OPS_SECRET and ADMIN_PASSWORD must all be different")
     config.check_startup()   # SETUHAUL_ENV=prod without SETUHAUL_DEMO_START stops the start with a clear message
     db.ensure_db()
     if os.environ.get("SETUHAUL_DEMO_START"):
@@ -268,7 +269,8 @@ def staff_login(body: StaffLoginIn, request: Request):
     ip, user = _client_key(request), f"user:{body.username}"
     if operator_failures.locked(ip) or staff_user_failures.locked(user):
         raise HTTPException(status_code=429, detail="too many attempts, try again later")
-    role = auth.check_staff(auth.parse_accounts(os.environ.get("STAFF_ACCOUNTS", "")), body.username, body.password)
+    admin_ok = auth.check_bootstrap_admin(body.username, body.password, (os.environ.get("ADMIN_USERNAME") or "admin"), os.environ.get("ADMIN_PASSWORD", ""))
+    role = "admin" if admin_ok else auth.check_staff(auth.parse_accounts(os.environ.get("STAFF_ACCOUNTS", "")), body.username, body.password)
     if not role:
         operator_failures.fail(ip)
         staff_user_failures.fail(user)
@@ -407,6 +409,50 @@ class EmailReplyIn(BaseModel):
 def warehouse_email_reply(body: EmailReplyIn, appointment_id: str = Path(pattern=ID_RE), _: auth.Principal = Depends(require("warehouse"))):
     """The (dummy) email reply of a THIRD_PARTY facility: accept tentative time 1 to 3, or decline with null. Not event-driven: someone posts it."""
     return _conn_call(console.email_reply, appointment_id, body.choice, clock.now())
+
+
+# ---- admin data screen (CMS): admin role only (ops and warehouse get 403) ----------------------------------------------------------
+class CellEditIn(BaseModel):
+    column: str = Field(min_length=1, max_length=40, pattern=r"^[a-z_]+$")
+    old: str | None = Field(default=None, max_length=200)    # the value the admin saw: the edit is refused (409) if the row changed since
+    new: str | None = Field(default=None, max_length=200)
+
+
+@app.get("/admin/overview")
+def admin_overview(_: auth.Principal = Depends(require("admin"))):
+    conn = db.connect()
+    try:
+        return cms.overview(conn)
+    finally:
+        conn.close()
+
+
+@app.get("/admin/tables/{table}")
+def admin_table(table: str = Path(pattern=r"^[a-z_]{1,40}$"), q: str = "", page: int = 1, _: auth.Principal = Depends(require("admin"))):
+    conn = db.connect()
+    try:
+        out = cms.browse(conn, table, q, min(max(page, 1), 10_000))
+    finally:
+        conn.close()
+    if out is None:
+        raise HTTPException(status_code=404, detail="no such table")
+    return out
+
+
+@app.patch("/admin/tables/{table}/rows/{key}")
+def admin_edit(body: CellEditIn, table: str = Path(pattern=r"^[a-z_]{1,40}$"), key: str = Path(pattern=ID_RE), p: auth.Principal = Depends(require("admin"))):
+    conn = db.connect()
+    try:
+        return cms.edit(conn, table, key, body.column, body.old, body.new, p.subject)
+    except cms.EditRefused as e:
+        return JSONResponse(status_code=e.status, content={"ok": False, "detail": e.detail, "current": e.current})
+    finally:
+        conn.close()
+
+
+@app.get("/admin/audit")
+def admin_audit(_: auth.Principal = Depends(require("admin"))):
+    return {"entries": cms.recent_audit()}
 
 
 class ResolveIn(BaseModel):
