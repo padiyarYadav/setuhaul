@@ -118,7 +118,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         # the model was told to relay the tracking sentence (must_tell_driver) but small models drop it: when a tool produced one and the reply carries no distance, the system adds it
         owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m.startswith("Our tracking")]
         for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta) and the no-slot sentence (list_options)
-            missing = ("operations team" not in reply_text) if m.startswith("Our tracking gives") else (not re.search(r"\d+\s*km", reply_text))
+            missing = ("operations team" not in reply_text) if m.startswith("Our tracking gives") else (not re.search(r"about \d+ km", reply_text))
             if missing:
                 reply_text = reply_text.rstrip() + "\n\n" + m
     if status == "ok" and reply is not None and not {"declare_eta", "escalate_to_human"} & set(names):

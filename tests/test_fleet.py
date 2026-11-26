@@ -433,7 +433,6 @@ def test_a_reply_that_already_has_the_distance_is_not_repeated(conn):
 def test_no_slot_reply_does_not_say_options_start_from(conn):
     _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
     tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
-    conn.execute("UPDATE appointment_slots SET slot_status='BLOCKED' WHERE slot_status='OPEN'") if False else None
     # a latest_finish that no slot can meet leaves no option
     out = tools.call_tool(_ctx(conn, "NS1"), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0, "latest_finish": "11:00"})
     res = tools.call_tool(_ctx(conn, "NS2"), "list_options", {"shipment_id": "SHP1012"})
@@ -456,3 +455,13 @@ def test_no_slot_turn_adds_the_ops_will_contact_sentence_when_the_model_drops_it
                     AssistantTurn(tool_calls=(_tc("list_options", 2, shipment_id="SHP1012"),)), AssistantTurn(text="Let me check.")])
     out = service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, "ns-9")
     assert "operations team will contact you" in out["reply"] and "These options start from" not in out["reply"]
+
+
+def test_a_replayed_message_returns_the_stored_reply_with_one_tracking_sentence(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    mk = lambda: FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0),)), AssistantTurn(text="Noted.")])
+    a = service.handle_chat(conn, mk(), "DRV012", "I am on time", NOW, "rp-1")
+    b = service.handle_chat(conn, mk(), "DRV012", "I am on time", NOW, "rp-1")
+    assert b["reply"].count("Our tracking") == 1 and a["reply"].count("Our tracking") == 1
+    assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1

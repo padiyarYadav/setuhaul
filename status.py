@@ -68,6 +68,7 @@ def shipment_status(conn: sqlite3.Connection, driver_id: str, shipment_id: str, 
     if track:
         lines.append(track)
     last = conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (shipment_id,)).fetchone()
+    # tracking_sentence returns text ONLY when a fresh position disagrees by more than the mismatch threshold, so 'low confidence' below is always true
     if track and not (last is not None and (last["note"] or "").startswith("[POSITION]")):
         lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} ({source.lower().replace('_', ' ')}, LOW confidence: your tracked position disagrees with it by more than the allowed margin).")
     elif last is not None and (last["note"] or "").startswith("[POSITION]"):
