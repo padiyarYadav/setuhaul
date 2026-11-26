@@ -12,6 +12,39 @@ def active_trip_statuses() -> tuple[str, ...]:
     return parts or DEFAULT_ACTIVE_TRIP_STATUSES
 
 
+DEV_ENVS = ("", "dev", "development", "test", "local")
+
+
+def env() -> str:
+    """SETUHAUL_ENV: 'prod' (or 'production') for the deployed demo. Empty or dev/development/test/local is development. Any OTHER value is refused at start
+    (check_startup), so a typo like 'PROD1' can never silently skip the production checks."""
+    v = os.environ.get("SETUHAUL_ENV", "").strip().lower()
+    return "prod" if v in ("prod", "production") else v
+
+
 def reconcile_enabled() -> bool:
-    """Bad-data reconciliation on every chat turn (class guidance item 6). Default on; set SETUHAUL_RECONCILE=off to stop it (the ops endpoint and the script still work)."""
-    return os.environ.get("SETUHAUL_RECONCILE", "on").strip().lower() not in ("off", "0", "false", "no")
+    """Bad-data reconciliation on every chat turn (class guidance item 6). Default on in development and OFF when SETUHAUL_ENV=prod (the deployed demo runs it from the
+    ops screen button, so the state change is a visible step); an explicit SETUHAUL_RECONCILE always wins. The ops endpoint and the script work either way."""
+    raw = os.environ.get("SETUHAUL_RECONCILE", "").strip().lower()
+    if not raw:
+        return env() != "prod"
+    return raw not in ("off", "0", "false", "no")
+
+
+def check_startup() -> None:
+    """Fail LOUDLY at start, never half-work. In prod the supplied data is a snapshot of 4 Aug 2026: without SETUHAUL_DEMO_START every slot is in the past and every
+    pending request has lapsed, so the demo would silently do the wrong thing. Raises RuntimeError with the fix in the message."""
+    if env() not in DEV_ENVS and env() != "prod":
+        raise RuntimeError(f"SETUHAUL_ENV={os.environ.get('SETUHAUL_ENV')!r} is not recognised: use 'prod' for the deployed demo, or leave it empty / dev / test for development.")
+    if env() != "prod":
+        return
+    from datetime import datetime
+    start = os.environ.get("SETUHAUL_DEMO_START", "").strip()
+    if not start:
+        raise RuntimeError("SETUHAUL_ENV=prod requires SETUHAUL_DEMO_START (for example 2026-08-04T10:15:00+05:30): the supplied data is a snapshot of 4 Aug 2026 and "
+                           "without it every slot is in the past. Set it in the deploy config (deploy/demo.env.example) and start again.")
+    try:
+        if datetime.fromisoformat(start).tzinfo is None:
+            raise ValueError("no timezone")
+    except ValueError:
+        raise RuntimeError(f"SETUHAUL_DEMO_START={start!r} is not an ISO time with a timezone, for example 2026-08-04T10:15:00+05:30") from None

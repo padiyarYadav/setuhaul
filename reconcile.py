@@ -59,12 +59,13 @@ def _with_now(rows, now):
 
 
 # ---- a) release lapsed pending requests ---------------------------------------------------------------------------------------------
-def release_lapsed(conn: sqlite3.Connection, now: datetime) -> list[dict]:
+def release_lapsed(conn: sqlite3.Connection, now: datetime, force: bool = False) -> list[dict]:
+    """force=True (the ops button, the script) always includes the supplied rows; the per-turn sweep follows SETUHAUL_RECONCILE."""
     out = []
     stale = conn.execute("SELECT 1 FROM appointments WHERE appointment_status='PENDING_CONFIRMATION' AND booked_at IS NOT NULL AND booked_at < ?", (db.iso(now - timedelta(days=1)),)).fetchone()
-    if stale and config.reconcile_enabled():
+    if stale and (force or config.reconcile_enabled()):
         log.warning("pending requests older than a day are being released: is the clock far past the data? (set SETUHAUL_DEMO_START for a demo on the supplied snapshot)")
-    for appt_id, ship_id in cap.expire_pending(conn, now, include_seeded=config.reconcile_enabled()):   # off: only hold-made requests, as before
+    for appt_id, ship_id in cap.expire_pending(conn, now, include_seeded=force or config.reconcile_enabled()):   # off: only hold-made requests, as before
         drv = conn.execute("SELECT driver_id FROM shipments WHERE shipment_id=?", (ship_id,)).fetchone()
         replaces = conn.execute("SELECT replaced_appointment_id FROM appointments WHERE appointment_id=?", (appt_id,)).fetchone()[0]
         slot = conn.execute("SELECT d.dock_code, s.slot_start_ts FROM appointments a JOIN appointment_slots s ON s.slot_id=a.slot_id JOIN docks d ON d.dock_id=s.dock_id "
@@ -169,7 +170,7 @@ def run_checks(conn: sqlite3.Connection, now: datetime) -> list[dict]:
 
 
 def run_all(conn: sqlite3.Connection, now: datetime) -> list[dict]:
-    return release_lapsed(conn, now) + run_checks(conn, now)
+    return release_lapsed(conn, now, force=True) + run_checks(conn, now)
 
 
 def maybe_run_checks(conn: sqlite3.Connection, now: datetime) -> list[dict]:

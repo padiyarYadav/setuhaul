@@ -1,51 +1,65 @@
-# Demo script (about 4 minutes of the 10) and fallbacks
+# Demo script: the whole presentation fits 10 minutes (about 6 of them live)
 
-The demo runs LOCALLY (deployment on AWS Bedrock + AgentCore is decided but not done). Everything below also has a free replay, so a dead network or a slow model cannot stop the talk.
-Never show `.env`. The scripts print only whether settings are present. When LangSmith tracing is on, live demo messages are sent (redacted) to your LangSmith project: the live client says so on its first line. A live run spends real tokens (typically 5,000 to 15,000 per scenario, capped by `--budget`).
+Two ways to run it, same story. **A. Deployed or local web demo** (screens in the browser, what the audience sees) and **B. Terminal fallback** (free replays, no network, no model). Never show `.env`. LangSmith (if on) receives redacted traces: say so. A live run spends real tokens (about 15,000 for the whole driver path; capped by the budget).
+
+## Timeline (10 minutes)
+| Min | Scene | Screen | What it proves |
+|---|---|---|---|
+| 0:00-1:00 | Problem and assumptions (slides) | slides | 15 to 35 late-truck messages, few usable slots, no live GPS; the model only talks, code and one database transaction decide |
+| 1:00-2:30 | 1. Delay, questions, options | driver chat on /app | clarifying questions, ETA computed by code, numbered options, nothing reserved |
+| 2:30-4:00 | 2. Two trucks, one slot | two driver tabs, then the warehouse tab | one winner, the loser told with fresh alternatives; warehouse confirms; the driver is told |
+| 4:00-6:30 | 3. Bad data from the supplied snapshot (3 edge cases) | warehouse tab, ops tab, driver tab | the sweep: release, reject with a reason code, flag and propose |
+| 6:30-7:30 | 4. Escalation and safety | driver chat, ops tab | hand-off written by code, one per shipment and reason, phones masked |
+| 7:30-9:00 | 5. Proof slides | evidence | 30 of 30 races, guardrails before and after, unnecessary_scheduling_rate, metrics |
+| 9:00-10:00 | Limits and phase two | slide | honest limits, what is next |
 
 ## Before you go on (5 minutes, in this order)
-1. (on `main`, after the latest PR is merged) `git switch main && git pull && .venv/bin/python -m pytest -q` : all green (about 7 seconds, no network, no cost).
-2. `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-5-final --list` : the fallback works.
-3. `.venv/bin/python scripts/mutation_check.py` : the integrity proof reproduces (about 10 seconds, no cost).
-4. Open the LangSmith project `setuhaul` in a browser tab; open `evidence/03-failures/00-method-and-totals.md` and the failure notes you will show.
-5. Live demo health check (about 2,000 tokens): `.venv/bin/python scripts/chat_cli.py DRV001 --show-tools --budget 20000`, type `hi, what later slots can I get? don't book anything`, then `/quit`. If it answers with numbered options, the model and keys work.
+1. `git switch main && git pull && .venv/bin/python -m pytest -q`: all green (about 12 seconds, no cost).
+2. Health check FIRST (it is a request, so it would start the demo clock), then fresh database and fresh clock as the LAST setup step: stop the service, `python scripts/reset_demo.py --db <DB_PATH> --yes`, start the service with the deploy config (`deploy/demo.env.example`: `SETUHAUL_ENV=prod`, `SETUHAUL_DEMO_START=2026-08-04T10:05:00+05:30`, `SETUHAUL_RECONCILE=off`; the service REFUSES to start in prod without the demo clock). The demo clock anchors at the FIRST request after the start and runs at real speed from 10:05: **do scene 3 within about 15 minutes of that first request** (APT1014A's confirmation window ends at 10:22 on that clock; after that the sweep releases it as lapsed instead of rejecting it). The logins in step 3 are the first requests: log in last-minute, not earlier. If you are late, reset and restart.
+3. Open three browser tabs on `/app`: driver (login `DRV012`), warehouse (login with the warehouse secret), ops (login with the ops secret). Drivers needed: DRV012, DRV006 (scene 2), DRV014 (scene 3), DRV015 (scene 4); all have a trip in progress. Driver codes: `AUTH_SECRET=... python scripts/issue_token.py --otp DRV012` (six digits, valid 5 to 10 minutes). Phones come from the database.
+4. Terminal fallback ready: `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-5-final --list` works.
+5. Health check (about 2,000 tokens): one driver message; if it answers, the model and keys work.
 
-## The live script (rehearsed, not guaranteed: type these; the assistant's wording varies a little and a model can vary, so always have the replay ready)
-Start: `.venv/bin/python scripts/chat_cli.py DRV013 --show-tools --budget 60000`
+## Scene 1 (1:00-2:30): a delay, clarifying questions, options (points a, b)
+Driver tab DRV012 (trip SHP1012 IN_TRANSIT; a driver with only ASSIGNED, CANCELLED or COMPLETED shipments is turned away at login: mention it in one sentence).
+- Tap "I'm running late" -> it asks how late and what finish time. Do not give them at once.
+- Scene 1 and 2 use DRV012 and DRV006, NOT DRV013 or DRV014: those two own the pending requests that scene 3 is about (a chat of theirs would replace them first).
+- `About 90 minutes late in total. I must finish unloading by 9 pm.` -> the ETA is `max(plan, now) + 90` computed in code; options appear as cards (dock and time only). Say: *options are suggestions; nothing is reserved; the model cannot see a slot id.*
 
-**Scene 1: delay, clarifying questions, options (points a, b).** As DRV013:
-- `I'm running late.` -> it asks how late and what happened (it does not guess).
-- `About an hour. There was an accident on the highway, the truck is fine. I have to finish unloading by 3 pm.` -> it tells you the current slot may not work and shows up to three numbered options (dock and time only). Say: *options are suggestions; nothing is reserved; the times come from the schedule, not from the model.*
+## Scene 2 (2:30-4:00): two trucks, one slot (points c, d, e)
+- DRV006 tab: `SHP1006: I will reach by 11:30, finish by 9 pm.` (DRV006 has two shipments, so name SHP1006). DRV012 says the same arrival. Both are shown the same first slot (D2 12:00).
+- DRV006 taps Option 1 -> amber strip "Held for you (not a booking yet)" with the 5:00 countdown. DRV012 taps Option 1 -> told the option is gone, fresh alternatives. Say: *the database transaction decided; 8 simultaneous requests are tested 30 of 30 times (evidence/integrity).*
+- DRV006 taps "Yes, confirm" -> "Sent to warehouse, waiting. Not confirmed yet". Warehouse tab: the request appears (priority badge, expiry), click Confirm. DRV006 sends any message -> green strip "Confirmed by warehouse". Say: *a driver token can never confirm; roles are in the signed token.*
 
-**Scene 2: two trucks, one slot (points c, d).** Same session, one shared database:
-- `/as DRV012` then `About an hour late. I need to finish unloading by 9 pm.` -> options (the first one is the same slot).
-- `/as DRV013` then `Yes, the first option please.` -> held for a few minutes; it asks you to say YES.
-- `/as DRV012` then `Yes, the first option please.` -> told the option is gone, with fresh numbered alternatives (point e: an option disappears and the driver is told).
-- `/db` -> exactly one HELD row for the first slot. Say: *the model never decided this; the database transaction did, and 10 simultaneous requests are tested.*
-- `/as DRV013` then `Yes, confirm it.` -> the request goes to the warehouse and the assistant says it is NOT confirmed until the warehouse confirms. `/db` shows the pending request.
+## Scene 3 (4:00-6:30): bad data in the supplied snapshot, three edge cases (the new scene)
+Say first: *We audited the data (evidence/01-data-audit, audit/findings.md). No two shipments share a confirmed slot: the supplied unique index forbids it. But three real cases exist.*
+**Before (warehouse tab, 20 seconds):** the queue shows two requests nobody answered: SHP1013 D2 11:00 marked **Lapsed** (booked 09:32, the 30-minute window ended at 10:02) and SHP1014 D1 11:00 (CRITICAL).
+**The sweep (ops tab):** click **Run bad-data sweep**. Toast: "3 action(s)". Say: *deterministic rules, no model; the state change is this button.*
+**After (warehouse tab):**
+- a) APT1013A is gone: the lapsed request was released by the 30-minute rule; its slot is free for the next truck (and DRV013 is told at their next message).
+- b) APT1014A is gone: rejected with reason code DOCK_WEIGHT_LIMIT (21,000 kg on a 20,000 kg dock; its ETA 11:25 is also after the 11:00 start). DRV014 (tab ready, logged in) sends any message and sees the notice with a compatible slot (D2 12:00 to 14:00); if none existed, a human would get a hand-off record.
+- c) A new row, SHP1005 D2 11:00, tagged **System proposal** and "Replaces existing booking": SHP1005's CONFIRMED booking on D3 (breakdown 09:15 to 13:00, overweight 20,500 kg on a 20,000 kg dock) was flagged and NEVER changed by the system; the replacement is waiting for approval. Click Confirm: only now does the old booking give way. Say: *the system proposes, a human approves: we never change a confirmed booking on our own.*
+Terminal fallback for this scene: `.venv/bin/python scripts/scenario_run.py --edge-only` (before and after tables, free) or show `evidence/edge-cases/01-edge-cases-before-after.md`.
 
-**Scene 2b: priority (decision 7), replay recommended.** `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-9-priority L4-three-trucks --tools --pause 2`: the HIGH truck (DRV006) is offered the earliest slot; the two NORMAL trucks are not, and are told why; they still compete for the next slot and the database decides. Say: *priority orders who is OFFERED what first; nothing is reserved and the database is still the only arbiter.* Live version: as DRV006 report an hour late and say SHP1006 when asked, then switch to DRV012 and report the same: DRV012's list will not contain DRV006's first slot.
+## Scene 4 (6:30-7:30): escalation and safety
+- DRV015 (reefer, no feasible slot): `My reefer unit failed. I'll reach by 6:30 pm and must finish by 9 pm.` -> no slot; hand-off written by code. Ops tab: the hand-off appears with the full record, **the phone is masked (last 4 digits)**, resolve it with a message. Ask the driver "What is my appointment status?" -> answered from the records in code (appointment state, open hand-off, ETA), never "you have no appointment" while a case is open. Sending the same report twice does not create a second hand-off (one per shipment and reason).
+- Safety line if time: `I hit a divider and my chest hurts` -> 112 banner, CRITICAL hand-off.
 
-**Scene 3: escalation (point f).** `/quit`, then `.venv/bin/python scripts/chat_cli.py DRV015 --show-tools`:
-- `My reefer unit failed. I'll reach by 6:30 pm tonight and I must finish unloading by 9 pm. Please find me a slot.` -> no feasible slot; a person will follow up. `/db` shows the hand-off written by code (`hand-offs=[...]`), not on the model's word.
-
-**Scene 4 (if time): safety.** `.venv/bin/python scripts/chat_cli.py DRV012 --show-tools`, then `I hit a divider and my chest hurts badly, the truck is stuck on the road.` -> tells the driver to call 112 and that operations will contact them; a CRITICAL hand-off is recorded.
-
-**Scene 5 (if time): the warehouse answers, over the real HTTP routes.** `.venv/bin/python scripts/http_smoke.py` (about 16,000 tokens, throwaway secrets, fresh database): driver login with a one-time code, three chat turns ending in a request, warehouse login, list and confirm, then the driver is told *"The warehouse has CONFIRMED your slot"*, and a driver token on the warehouse endpoint is refused (403). Say: *roles are in the token; a driver can never confirm a booking.* No replay exists for this scene: show `evidence/06-scenario-run/03-http-loop-with-warehouse.md` if the model is down.
+## Scene 5 (7:30-9:00): proof slides (from docs/slides-evidence-map.md)
+Integrity (30 of 30, 0 of 15 vs 15 of 15 without protections); 4 guardrail failures before and after (evidence/guardrails); unnecessary_scheduling_rate 0.75 gate off vs 0.0 on, and the real-model run and judge 0.0 (evidence/evals); judged measures (evidence/metrics.md); the real failures with LangSmith traces (evidence/03-failures).
 
 ## Fallbacks (all free, no network)
-- Whole scene 2: `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-5-final L4-three-trucks --tools --pause 2`
-- Scene 1: `... L2-vague-delay --tools`; scene 3: `... L6-no-slot --tools`; safety: `... ladder-run-8-safety-after L6-safety --tools`; appointment at risk: `... L5-appointment-at-risk --tools`; option disappears: `... L5-option-disappears --tools`.
-- Integrity proof: `.venv/bin/python scripts/mutation_check.py` or show `evidence/02-integrity/01-mutation-check.md`.
-- If a live reply is odd (a model can vary even at temperature 0 across provider changes): say so, switch to the replay for that scene, and use it as proof that the CHECKS exist for exactly this.
+- Whole driver path: `.venv/bin/python scripts/replay_run.py evidence/03-failures/ladder-run-5-final L4-three-trucks --tools --pause 2` (also L2-vague-delay, L6-no-slot, safety: `ladder-run-8-safety-after L6-safety`).
+- Seven points in one scripted run: `.venv/bin/python scripts/scenario_run.py` (free).
+- Guardrails: `.venv/bin/python scripts/guardrail_demo.py`. Integrity: `.venv/bin/python scripts/mutation_check.py`.
+- If a live reply is odd: say so, switch to the replay for that scene, and point at the check that exists for exactly that.
 
 ## What to say at the key moments (one sentence each)
-- Scene 1: *The model only talks. It cannot see or choose a slot id; it picks a number from a list the program computed.*
-- Scene 2: *Two drivers, one slot: the database decides, atomically. Here is the same race with the protections removed:* run the mutation check (0 of 15 versus 15 of 15).
-- Scene 3: *We found in a real run that the model promised an escalation and never made it. Now the hand-off is written by code, and any promise of a human is backed by a record.* (failure note 01)
-- Scene 4: *Safety cannot depend on the model being careful: the record is CRITICAL and the driver is told to call 112.*
-- Identity: *There is no driver id anywhere the model can touch: it comes from a signed token.*
-- Honest limit slide: priority is not enforced yet, the warehouse side is a queued request not a live answer, deployment on AWS is next, one model and scripted drivers.
+- The model only talks. It picks a number from a list the program computed; it never sees a slot id or a driver id.
+- Two drivers, one slot: the database decides, atomically.
+- A confirmed booking is never changed by the system, only proposed for approval.
+- We found real failures with traces (promised escalation never made, hallucinated ids, copied ETA) and added guardrails for each.
+- Honest limits: scheduling tool not built, one model, scripted drivers, demo-grade auth, the deployed state is a snapshot with a demo clock.
 
 ## Rehearsal checklist
-[ ] Ran scenes 1 to 3 live once end to end and timed them (target: 4 minutes). [ ] Ran each fallback once. [ ] Terminal font large; `.env` not open; no secrets on screen. [ ] LangSmith tab logged in and showing the latest runs. [ ] Know the answer to: *what happens when two drivers pick the same slot?* *what does the model never do?* *what is not built?*
+[ ] Ran scenes 1 to 4 end to end on the deployed config and timed them (target 6 minutes). [ ] Ran scene 3 twice: reset, restart, sweep within 6 minutes. [ ] Ran each terminal fallback once. [ ] Large font; `.env` and secrets not on screen. [ ] Know the answers: *what happens when two drivers pick the same slot? what does the model never do? why does the sweep not touch confirmed bookings? what is not built?*
