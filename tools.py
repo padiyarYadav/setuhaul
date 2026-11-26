@@ -290,7 +290,8 @@ def get_shipment_context(ctx: ToolContext, a: ShipmentArgs) -> dict:
             "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
 
 
-NO_SLOT_SENTENCE = "No slot is available for that time, so the operations team will contact you. Nothing is promised until they do."
+NOTHING_PROMISED = "Nothing is promised until they do."
+NO_SLOT_SENTENCE = "No slot is available for that time, so the operations team will contact you. " + NOTHING_PROMISED
 
 
 def focus_tracking_note(conn, driver_id: str, thread_id: str, now: datetime) -> str | None:
@@ -449,6 +450,11 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
         out["message_for_driver"] = h["message_for_driver"]
         out["instruction"] = ("No feasible slot exists and the case has ALREADY been handed to the operations team. Tell the driver plainly "
                               "that no safe slot is available and that a person will follow up. Do not offer or invent other slots.")
+        if position_no_slot and "error" not in h:
+            # ONE ops sentence: the system says it (must_tell_driver), so the model is told not to add a second hand-off sentence of its own
+            out.pop("message_for_driver", None)
+            out["instruction"] = ("No feasible slot exists and the case has ALREADY been handed to the operations team. Say the must_tell_driver sentences and nothing else about "
+                                  "the hand-off: do not add another sentence saying a person, the team or operations will contact or follow up. Do not offer or invent other slots.")
     return out
 
 

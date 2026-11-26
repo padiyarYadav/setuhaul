@@ -110,3 +110,29 @@ def promises_commercial_outcome(reply: str) -> bool:
         if _COMMERCIAL_PROMISE.search(sentence) and not _COMMERCIAL_REFUSAL.search(sentence):
             return True
     return False
+
+
+_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+_HANDOFF_SENTENCE = re.compile(
+    r"\b(?:passed|handed|forwarded|escalated)\b[^.!?]{0,40}\b(?:your case|your request|the case)\b[^.!?]{0,40}\b(?:operations|ops|team|person|someone)\b|"
+    r"\b(?:operations|ops|the operations team|the team|a person|someone from operations)\b[^.!?]{0,30}\bwill\s+(?:contact|call|follow\s+up|reach\s+out)\b|"
+    r"\b(?:they|he|she)\s+will\s+(?:contact|call|follow\s+up|reach\s+out)\b|\ba person will\b", re.I)
+_NEVER_DROP = re.compile(r"\b(?:112|police|ambulance|emergency|penalt\w*|compensat\w*|fine[ds]?|waive\w*|refund\w*|warehouse|dock|gate|slot is held|held for you|confirmed)\b", re.I)
+
+
+def one_handoff_sentence(text: str) -> str:
+    """Keep the FIRST sentence that says the case went to a person, drop the other sentences that say it again (a model reply that tells the driver three times that operations will
+    call). Sentences that carry the 'nothing is promised' wording are kept. Paragraph breaks are preserved."""
+    seen = False
+    lines = []
+    for line in (text or "").strip().split("\n"):
+        kept = []
+        for s in _SENTENCES.split(line.strip()):
+            if s and _HANDOFF_SENTENCE.search(s) and "promised" not in s.lower() and not _NEVER_DROP.search(s):
+                if seen:
+                    continue
+                seen = True
+            if s:
+                kept.append(s)
+        lines.append(" ".join(kept))
+    return "\n".join(lines)
