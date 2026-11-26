@@ -233,13 +233,13 @@ def snapshot(conn: sqlite3.Connection, now: datetime) -> dict:
                             "AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')", (sh["shipment_id"],)).fetchone()
         row = {"shipment_id": sh["shipment_id"], "driver_id": sh["driver_id"], "driver_phone": redact.mask_phone(sh["phone"]), "status": sh["current_status"], "facility_id": fac_id,
                "facility_name": _facility_name(conn, fac_id), "next_shipment": (f"{nxt['shipment_id']} ({_facility_name(conn, nxt['destination_facility_id'])})" if nxt else None),
-               "eta_declared_source": declared[1], "has_position": pos is not None, "position": None, "distance_km": None, "eta_position": None, "eta_declared": None, "gap_min": None,
+               "eta_declared_source": declared[1], "has_position": pos is not None, "position": None, "distance_km": None, "eta_position": None, "eta_declared": None, "arrival_position": None, "arrival_declared": None, "gap_min": None,
                "confidence": None, "mismatch": False, "stale": False, "late": False, "source": None, "recorded_at": None,
                "buffers": {"gate_entry_min": config.gate_entry_min(), "unload_min": unload_minutes(conn, sh["shipment_id"])}, "speed_kmh": config.avg_speed_kmh()}
         if pos is not None and fac is not None:
             pe = compute(pos, fac, declared[0], now, unload_minutes(conn, sh["shipment_id"]))
             row.update({"position": {"lat": round(pos["lat"], 4), "lon": round(pos["lon"], 4)}, "distance_km": pe.distance_km, "eta_position": pe.eta_position.isoformat(),
-                        "eta_declared": pe.eta_declared.isoformat(), "gap_min": pe.gap_min, "confidence": pe.confidence, "mismatch": pe.mismatch, "stale": not pe.fresh,
+                        "eta_declared": pe.eta_declared.isoformat(), "arrival_position": pe.eta_arrival.isoformat(), "arrival_declared": max(declared[0], now).isoformat(), "gap_min": pe.gap_min, "confidence": pe.confidence, "mismatch": pe.mismatch, "stale": not pe.fresh,
                         "source": pos["source"], "recorded_at": pos["recorded_at"]})
             if appt:
                 row["late"] = (pe.eta_arrival + timedelta(minutes=sc.GATE_TO_DOCK_MIN.get(fac_id[4:7], 15))) > sc._dt(appt["slot_start_ts"]) if pe.fresh else False
@@ -249,7 +249,8 @@ def snapshot(conn: sqlite3.Connection, now: datetime) -> dict:
     facilities = [{"facility_id": k, "name": _facility_name(conn, k), "lat": v[0], "lon": v[1]} for k, v in FACILITIES.items()]
     tracked = len(rows)
     with_pos = [r for r in rows if r["has_position"]]
-    stats = {"tracked": tracked, "on_time": sum(1 for r in rows if not r["late"] and not r["mismatch"]), "late": sum(1 for r in rows if r["late"]), "mismatch": sum(1 for r in rows if r["mismatch"]),
+    # the three groups are EXCLUSIVE and add up to `tracked`: a mismatch is counted as a mismatch only (it may also be late), then late, else on time
+    stats = {"tracked": tracked, "on_time": sum(1 for r in rows if not r["late"] and not r["mismatch"]), "late": sum(1 for r in rows if r["late"] and not r["mismatch"]), "mismatch": sum(1 for r in rows if r["mismatch"]),
              "without_position": tracked - len(with_pos)}
     return {"now": now.isoformat(), "simulated": any(r["source"] == "SIMULATED" for r in rows), "stats": stats, "facilities": facilities, "drivers": rows,
             "assumptions": {"avg_speed_kmh": config.avg_speed_kmh(), "gate_entry_min": config.gate_entry_min(), "mismatch_min": config.eta_mismatch_min(), "fresh_min": config.position_fresh_min()}}

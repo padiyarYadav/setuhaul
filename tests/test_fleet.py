@@ -269,3 +269,24 @@ def test_a_driver_without_a_trip_in_progress_cannot_share_a_position(client):
     c.execute("UPDATE shipments SET current_status='COMPLETED' WHERE driver_id='DRV012'")
     c.close()
     assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv("DRV012")).status_code in (401, 403)
+
+
+def test_the_three_groups_are_exclusive_and_add_up(conn):
+    fleet.simulate(conn, NOW)
+    s = fleet.snapshot(conn, NOW)["stats"]
+    assert s["on_time"] + s["late"] + s["mismatch"] == s["tracked"]
+
+
+def test_snapshot_gives_arrival_times_without_the_buffers(conn):
+    fleet.simulate(conn, NOW)
+    d = next(x for x in fleet.snapshot(conn, NOW)["drivers"] if x["has_position"])
+    from datetime import datetime as _dt
+    buf = timedelta(minutes=d["buffers"]["gate_entry_min"] + d["buffers"]["unload_min"])
+    assert _dt.fromisoformat(d["eta_position"]) - _dt.fromisoformat(d["arrival_position"]) == buf
+    assert _dt.fromisoformat(d["eta_declared"]) - _dt.fromisoformat(d["arrival_declared"]) == buf      # the same clamp and the same buffers on both sides
+
+
+def test_static_files_are_always_revalidated(client):
+    for path in ("/app/static/styles.css", "/app/static/app.js"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")

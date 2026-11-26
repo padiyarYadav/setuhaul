@@ -317,7 +317,7 @@ function showFleet() {
   function hh(iso) { return iso ? hhmm(iso) + " IST" : "-"; }
   function visible() {
     return (st.data ? st.data.drivers : []).filter(function (d) {
-      return (st.chip === "all" || (st.chip === "late" && d.late) || (st.chip === "mismatch" && d.mismatch)) && (st.fac === "all" || d.facility_id === st.fac);
+      return (st.chip === "all" || (st.chip === "late" && d.late && !d.mismatch) || (st.chip === "mismatch" && d.mismatch)) && (st.fac === "all" || d.facility_id === st.fac);
     });
   }
   function tile(label, v, c) { return h("div", { class: "fl-tile" }, h("span", { class: "muted small" }, label), h("span", { class: "fl-num " + (c || "") }, String(v))); }
@@ -336,7 +336,8 @@ function showFleet() {
       h("div", { class: "fl-kv" },
         kv("Last position time", d.recorded_at ? hh(d.recorded_at) + (d.stale ? " (stale)" : "") : "no position yet"), kv("Source", d.source || "-"),
         kv("Distance to the facility", d.distance_km === null ? "-" : d.distance_km + " km (straight line)"), kv("Speed assumption", d.speed_kmh + " km/h"),
-        kv("ETA by position", hh(d.eta_position)), kv("ETA declared", hh(d.eta_declared)), kv("Gap", d.gap_min === null ? "-" : (d.gap_min > 0 ? "+" : "") + d.gap_min + " min"),
+        kv("Arrives at gate (position)", hh(d.arrival_position)), kv("Arrives at gate (declared)", hh(d.arrival_declared)),
+        kv("Done unloading (position)", hh(d.eta_position)), kv("Done unloading (declared)", hh(d.eta_declared)), kv("Gap", d.gap_min === null ? "-" : (d.gap_min > 0 ? "+" : "") + d.gap_min + " min"),
         kv("Confidence", d.confidence || "-"), kv("Buffers", "Gate " + d.buffers.gate_entry_min + " min, unload " + d.buffers.unload_min + " min"), kv("Next shipment", d.next_shipment || "none scheduled")));
   }
   function kv(k, v) { return h("div", { class: "fl-cell" }, h("span", { class: "muted small" }, k), h("span", { class: "mono small" }, v)); }
@@ -354,7 +355,7 @@ function showFleet() {
         h("div", { class: "row between" }, h("div", { class: "row" }, h("span", { class: "mono" }, d.shipment_id), h("span", { class: "tag" }, d.status)),
           d.mismatch ? h("span", { class: "badge b-CRITICAL" }, "mismatch") : d.late ? h("span", { class: "badge b-MEDIUM" }, "late") : null),
         h("div", { class: "row between mono muted small" }, h("span", {}, d.driver_id + " · " + d.driver_phone), h("span", {}, d.distance_km === null ? "no position yet" : d.distance_km + " km")),
-        d.has_position ? h("div", { class: "row between mono small" }, h("span", {}, "ETA by position " + hhmm(d.eta_position) + " · declared " + hhmm(d.eta_declared)),
+        d.has_position ? h("div", { class: "row between mono small" }, h("span", {}, "Arrives " + hhmm(d.arrival_position) + " by position · " + hhmm(d.arrival_declared) + " declared"),
           h("span", { class: "badge " + (d.confidence === "HIGH" ? "b-OK" : "b-LOW") }, d.confidence)) : h("div", { class: "mono muted small" }, "Waiting for a first position")));
     });
   }
@@ -369,7 +370,8 @@ function showFleet() {
       L.marker([f.lat, f.lon], { title: f.name, icon: L.divIcon({ className: "fl-fac", iconSize: [16, 16] }) }).bindTooltip(tip, { permanent: false }).addTo(st.pins);
     });
     visible().forEach(function (d) { if (d.position) pinFor(d).addTo(st.pins); });
-    if (!st.fitted) { var pts = st.data.facilities.map(function (f) { return [f.lat, f.lon]; }).concat(st.data.drivers.filter(function (d) { return d.position; }).map(function (d) { return [d.position.lat, d.position.lon]; })); if (pts.length) { st.map.fitBounds(pts, { padding: [30, 30] }); st.fitted = true; } }
+    st.map.invalidateSize();
+    if (!st.fitted) { var pts = st.data.facilities.map(function (f) { return [f.lat, f.lon]; }).concat(st.data.drivers.filter(function (d) { return d.position; }).map(function (d) { return [d.position.lat, d.position.lon]; })); if (pts.length) { st.map.fitBounds(pts, { padding: [30, 30], maxZoom: 9 }); st.fitted = true; } }
   }
   function drawCanvas() {
     var g = canvas.getContext("2d"), W = canvas.width, H = canvas.height; g.clearRect(0, 0, W, H); g.fillStyle = "#f8fafc"; g.fillRect(0, 0, W, H);
@@ -418,7 +420,7 @@ function showFleet() {
     var d = st.data;
     tiles.textContent = "";
     if (d) {
-      tiles.append(tile("Drivers tracked", d.stats.tracked), tile("On time", d.stats.on_time, "ok"), tile("Late", d.stats.late, "late"), tile("Position mismatch", d.stats.mismatch, "bad"));
+      tiles.append(tile("Drivers tracked", d.stats.tracked), tile("On time", d.stats.on_time, "ok"), tile("Late (not mismatch)", d.stats.late, "late"), tile("Position mismatch", d.stats.mismatch, "bad"));
       badge.classList.toggle("hidden", !d.simulated); clock.textContent = hhmm(d.now) + " IST (demo clock)";
       if (facSel.options.length === 1) d.facilities.forEach(function (f) { facSel.append(h("option", { value: f.facility_id }, f.name)); });
     }
