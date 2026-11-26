@@ -59,7 +59,7 @@ Integrity (30 of 30, 0 of 15 vs 15 of 15 without protections); 4 guardrail failu
 - Two drivers, one slot: the database decides, atomically.
 - A confirmed booking is never changed by the system, only proposed for approval.
 - We found real failures with traces (promised escalation never made, hallucinated ids, copied ETA) and added guardrails for each.
-- Honest limits: scheduling tool not built, one model, scripted drivers, demo-grade auth, the deployed state is a snapshot with a demo clock.
+- Honest limits: the replan is a read-only proposal on a simple rule (no optimiser), one model, scripted drivers, demo-grade auth, the deployed state is a snapshot with a demo clock.
 
 ## Rehearsal checklist
-[ ] Ran scenes 1 to 4 end to end on the deployed config and timed them (target 6 minutes). [ ] Ran scene 3 twice: reset, restart, sweep within 6 minutes. [ ] Ran each terminal fallback once. [ ] Large font; `.env` and secrets not on screen. [ ] Know the answers: *what happens when two drivers pick the same slot? what does the model never do? why does the sweep not touch confirmed bookings? what is not built?*
+[ ] Ran scenes 1 to 4 end to end on the deployed config and timed them (target 6 minutes). [ ] Ran scene 3 twice: reset, restart, sweep within 15 minutes. [ ] Ran each terminal fallback once. [ ] Large font; `.env` and secrets not on screen. [ ] Know the answers: *what happens when two drivers pick the same slot? what does the model never do? why does the sweep not touch confirmed bookings? what is not built?*
