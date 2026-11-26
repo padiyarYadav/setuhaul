@@ -269,3 +269,20 @@ def test_a_driver_without_a_trip_in_progress_cannot_share_a_position(client):
     c.execute("UPDATE shipments SET current_status='COMPLETED' WHERE driver_id='DRV012'")
     c.close()
     assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv("DRV012")).status_code in (401, 403)
+
+
+def test_the_three_groups_are_exclusive_and_add_up(conn):
+    fleet.simulate(conn, NOW)
+    s = fleet.snapshot(conn, NOW)["stats"]
+    assert s["on_time"] + s["late"] + s["mismatch"] == s["tracked"]
+
+
+def test_snapshot_gives_arrival_times_without_the_buffers(conn):
+    fleet.simulate(conn, NOW)
+    d = next(x for x in fleet.snapshot(conn, NOW)["drivers"] if x["has_position"])
+    assert d["arrival_position"] < d["eta_position"] and d["arrival_declared"] < d["eta_declared"]      # the buffers (gate + unload) are the difference
+
+
+def test_static_files_are_always_revalidated(client):
+    r = client.get("/app/static/styles.css")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")

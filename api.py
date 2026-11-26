@@ -86,8 +86,16 @@ def ui_page():
     return FileResponse(os.path.join(UI_DIR, "index.html"), headers={"Content-Security-Policy": UI_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
+class _RevalidatingStatic(StaticFiles):
+    """Static UI files are always revalidated (ETag): after a rebuild a browser never keeps serving an old stylesheet or script. Cheap: an unchanged file answers 304."""
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
 if os.path.isdir(os.path.join(UI_DIR, "static")):
-    app.mount("/app/static", StaticFiles(directory=os.path.join(UI_DIR, "static"), html=False), name="ui")   # only ui/static is public
+    app.mount("/app/static", _RevalidatingStatic(directory=os.path.join(UI_DIR, "static"), html=False), name="ui")   # only ui/static is public
 
 
 @functools.lru_cache(maxsize=1)
