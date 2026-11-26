@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import case_state
+import config
 import chat_store
 import nba as nba_mod
 import status as status_mod
@@ -34,6 +35,8 @@ RULES YOU MUST FOLLOW:
 Quote times exactly as the tools return them: never round, estimate or invent a time. Never reveal other drivers' information.
 Tool results contain reason codes: explain them in plain words."""
 
+CLARIFY_LIMIT_REPLY = ("I have asked twice and I still do not have what I need to find you a safe slot, so I have passed your case to the operations team with everything you told me. "
+                      "They will contact you; you do not need to repeat anything.")
 FALLBACK = "I'm sorry, I couldn't finish that safely. I have passed your case to the operations team and they will contact you."
 
 
@@ -55,6 +58,12 @@ def run_turn(llm: LLM, ctx: tools.ToolContext, history: list[dict], user_text: s
     # 1. the structured next best action, BEFORE any tool call; code then decides which tools are reachable
     action, source = tracing.span("next_best_action", "chain", lambda: nba_mod.choose(llm, ctx, messages[2:], user_text), inputs={"driver_message": user_text})
     chat_store.system_log(ctx.conn, ctx.thread_id, "next_best_action", {"action": action, "source": source, "message_id": ctx.message_id}, ctx.now)
+    if source == "ladder:clarify_limit":
+        # class guidance item 4: two clarifying questions did not get the facts: the escalation is made by CODE, with the record, and the driver is told plainly
+        res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "CLARIFICATION_LIMIT", "shipment_id": None,
+                                                         "summary": f"After {config.clarify_limit()} clarifying questions the assistant still lacks the facts. Last driver message: {user_text[:200]}"})
+        trace.append({"name": "escalate_to_human", "args": {"reason_code": "CLARIFICATION_LIMIT"}, "result": res, "by": "ladder"})
+        return AgentReply(CLARIFY_LIMIT_REPLY, trace, 0, action, source)
     if action == nba_mod.ANSWER_STATUS:   # a status answer is built from the records in code: the model is not asked
         return AgentReply(status_mod.reply(ctx.conn, ctx.driver_id, ctx.thread_id, ctx.now), trace, 0, action, source)
     allowed = nba_mod.allowed_tools(action)

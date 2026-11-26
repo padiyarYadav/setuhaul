@@ -178,7 +178,7 @@ def test_hold_racing_expiry_never_double_books(db_path):
     c = db.connect(db_path)
     slot = free_slot(c)
     assert cap.hold_slot(c, driver_of(c, "SHP1012"), "SHP1012", slot, NOW, "old").ok
-    later = NOW + cap.HOLD_TTL + timedelta(seconds=1)
+    later = NOW + cap.hold_ttl() + timedelta(seconds=1)
     fns = [lambda cn, s=s: cap.hold_slot(cn, driver_of(cn, s), s, slot, later, f"n-{s}") for s in ("SHP1013", "SHP1006", "SHP1007")]
     fns.append(lambda cn: cap.expire_holds(cn, later))
     res = run_threads(db_path, fns)

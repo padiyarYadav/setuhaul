@@ -13,7 +13,7 @@ WAL mode, busy_timeout, foreign_keys ON, parameterized SQL only, ISO timestamps 
 inside logic) so tests are deterministic. Hold and confirm run inside BEGIN IMMEDIATE and check rowcount / IntegrityError.
 
 ## Appointment states
-held (TTL ~5 min, assumption) -> requested (waiting for warehouse, expires ~30 min, assumption) -> confirmed -> in_progress.
+held (TTL 10 min, 5 in a spike: config) -> requested (waiting for warehouse, expires ~30 min, assumption) -> confirmed -> in_progress.
 Terminal: released, expired, rescheduled, cancelled, no_show.
 Extra columns if missing: hold_expires_ts, idempotency_key, created_ts, updated_ts, replaced_appointment_id.
 Partial unique indexes: one active appointment per slot (held/requested/confirmed/in_progress); one current appointment per
@@ -33,7 +33,7 @@ SLOT_TAKEN, TOO_EARLY, AFTER_LAST_START* (RULE005), UNLOAD_TOO_LONG, AFTER_CLOSE
 Implemented in scheduler.py.
 
 ## Implemented state mapping (real DB statuses; see capacity.py)
-held = `slot_holds.HELD` (5 min) | requested = appointment `PENDING_CONFIRMATION` (30 min, `is_current=0` while it replaces another)
+held = `slot_holds.HELD` (10 min, 5 in a spike) | requested = appointment `PENDING_CONFIRMATION` (30 min, `is_current=0` while it replaces another)
 | confirmed = `CONFIRMED` | released/expired = hold `RELEASED`/`EXPIRED` | rescheduled = old appointment `CANCELLED` with reason RESCHEDULED
 | expired pending = `CANCELLED` with reason PENDING_EXPIRED | warehouse reject/infeasible = `REJECTED`.
 
@@ -75,3 +75,9 @@ Every turn first produces ONE structured action (`nba.py`): ACKNOWLEDGE_ON_TIME,
 
 ## Facility ownership (class guidance item 5, 2026-11-27)
 Config `SETUHAUL_FACILITY_OWNERSHIP="FAC-JAI-01=OWN,FAC-GGN-01=THIRD_PARTY"` (unlisted = THIRD_PARTY, the safe default; a malformed entry stops the start). OWN: `capacity.confirm_hold` books the driver's confirmed choice directly (status CONFIRMED, ref OWN-DIRECT, the old appointment swapped in the same transaction, no warehouse step, no request email). THIRD_PARTY: today's PENDING_CONFIRMATION request, now with an email listing 2 to 3 tentative times (the driver's choice first, the others proposed and never held) and a timeout `SETUHAUL_PENDING_TTL_MIN` (default 30; expiry runs at each message and in the sweep). The facility's answer is a DUMMY email reply, not event-driven: `POST /warehouse/requests/{id}/reply {choice: 1..3 | null}` (warehouse role) or `scripts/email_reply.py`; accepting another time re-checks that slot first and changes nothing if it no longer works.
+
+## Escalation ladder and option timeouts (class guidance item 4, 2026-11-27)
+- **Clarifying follow-ups:** at most 2 (`SETUHAUL_CLARIFY_LIMIT`). `nba.clarify_streak` counts the trailing ASK_CLARIFY decisions of a conversation; a third in a row becomes ESCALATE decided by code (reason CLARIFICATION_LIMIT, the model is not asked for words). Any other action resets the count.
+- **Option timeout:** a held slot lasts 10 minutes normally and 5 in a spike (`SETUHAUL_SPIKE=on`; `SETUHAUL_HOLD_TTL_NORMAL_MIN`, `SETUHAUL_HOLD_TTL_SPIKE_MIN`); the UI countdown follows the server.
+- **Ladder (`ladder.py`)** for a driver who was offered options and went silent, step length = the option timeout: 1x nudge once, 2x message again, 3x a ticket (hand-off, reason DRIVER_NO_RESPONSE, full record) and the queued INTERNAL email to operations. It stops when the driver answers, books or a case is already open; each step is logged once per offer; a late sweep catches up in order. Trigger: ops screen button "Run escalation ladder", `POST /ops/ladder` (ops role), `scripts/ladder.py`. There is NO background timer: the sweep must be triggered (in production a scheduler would call it).
+- Assumption: calls to the driver are a future-plan slide only; the email is queued, not sent.

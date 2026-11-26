@@ -32,7 +32,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                                                          stale_reply=agent.FALLBACK, session_id=session_id, trip_id=trip_id)
     if state == "duplicate":   # a replayed message never reaches the model or the tools a second time
         return {"thread_id": thread_id, "status": "duplicate" if ref else "processing", "reply": ref or PROCESSING, "tools": []}
-    try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 5 minutes, unconfirmed requests after 30)
+    try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 10 minutes, 5 in a spike; unconfirmed requests after 30)
         capacity.expire_holds(conn, now)
         reconcile.release_lapsed(conn, now)         # rule a): lapsed pending requests, the supplied one too, and the driver is told
         reconcile.maybe_run_checks(conn, now)       # rules b) and c): unusable pending requests, confirmed appointments that cannot work (throttled)

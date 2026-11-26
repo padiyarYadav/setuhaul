@@ -30,6 +30,7 @@ import console
 import db
 import ratelimit
 import reconcile
+import ladder
 import redact
 import service
 import trips
@@ -316,6 +317,12 @@ def ops_reconcile(_: auth.Principal = Depends(require("ops"))):
     """Run the bad-data sweep now (manual trigger, ops only): release lapsed pending requests, reject unusable ones, flag confirmed appointments that cannot work and
     propose replacements for warehouse approval. Idempotent. Returns what it did."""
     return {"actions": _conn_call(reconcile.run_all, clock.now())}
+
+
+@app.post("/ops/ladder")
+def ops_ladder(_: auth.Principal = Depends(require("ops"))):
+    """Run the option-timeout ladder now (manual trigger, ops only): nudge once, message again, then a ticket and a queued email. Idempotent. Returns what it did."""
+    return {"actions": _conn_call(ladder.run, clock.now())}
 
 
 @app.get("/ops/handoffs")

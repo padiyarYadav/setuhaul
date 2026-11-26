@@ -12,6 +12,7 @@ import re
 import sqlite3
 
 import chat_store
+import config
 import db
 import guardrails
 import status as status_mod
@@ -83,7 +84,27 @@ def rule(ctx, user_text: str) -> tuple[str, str] | None:
     return None
 
 
+def clarify_streak(conn: sqlite3.Connection, thread_id: str) -> int:
+    """How many clarifying questions in a row this conversation has already asked (trailing ASK_CLARIFY decisions)."""
+    n = 0
+    for e in reversed(chat_store.system_entries(conn, thread_id, "next_best_action")):
+        if e.get("source") == "fallback":
+            continue                          # a model outage asked nothing: it neither counts nor resets the count
+        if e.get("action") != ASK_CLARIFY:
+            break
+        n += 1
+    return n
+
+
 def choose(llm, ctx, messages_context: list[dict], user_text: str) -> tuple[str, str]:
+    """The decision, then the ladder: a THIRD clarifying question in a row (limit 2, config) becomes an escalation decided by code."""
+    action, source = _choose(llm, ctx, messages_context, user_text)
+    if action == ASK_CLARIFY and clarify_streak(ctx.conn, ctx.thread_id) >= config.clarify_limit():
+        return ESCALATE, "ladder:clarify_limit"
+    return action, source
+
+
+def _choose(llm, ctx, messages_context: list[dict], user_text: str) -> tuple[str, str]:
     """(action, source). source is 'rule:...', 'model', 'default' (an LLM class without the decision step: tests only) or 'fallback' (the model failed: ASK_CLARIFY,
     which can reach no scheduling tool and therefore can never harm)."""
     forced = rule(ctx, user_text)

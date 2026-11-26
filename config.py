@@ -36,6 +36,9 @@ def check_startup() -> None:
     pending request has lapsed, so the demo would silently do the wrong thing. Raises RuntimeError with the fix in the message."""
     if env() not in DEV_ENVS and env() != "prod":
         raise RuntimeError(f"SETUHAUL_ENV={os.environ.get('SETUHAUL_ENV')!r} is not recognised: use 'prod' for the deployed demo, or leave it empty / dev / test for development.")
+    _int_env("SETUHAUL_HOLD_TTL_NORMAL_MIN", 10, 1, 120)    # both are checked, whichever mode is on
+    _int_env("SETUHAUL_HOLD_TTL_SPIKE_MIN", 5, 1, 120)
+    clarify_limit()
     _ownership_map()          # a malformed ownership entry or timeout stops the start, not the first booking
     pending_ttl_minutes()
     if env() != "prod":
@@ -87,3 +90,32 @@ def pending_ttl_minutes() -> int:
     if not 1 <= v <= 1440:
         raise RuntimeError("SETUHAUL_PENDING_TTL_MIN must be between 1 and 1440")
     return v
+
+
+# ---- escalation ladder and option timeouts (class guidance item 4) ---------------------------------------------------------------------------
+def _int_env(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name}={raw!r} is not a whole number") from None
+    if not lo <= v <= hi:
+        raise RuntimeError(f"{name} must be between {lo} and {hi}")
+    return v
+
+
+def spike_mode() -> bool:
+    """SETUHAUL_SPIKE=on during a disruption spike (rain, a closed road): options time out faster so scarce slots return to the pool sooner."""
+    return os.environ.get("SETUHAUL_SPIKE", "").strip().lower() in ("on", "1", "true", "yes")
+
+
+def hold_ttl_minutes() -> int:
+    """How long an offered slot is held for a driver: 10 minutes normally, 5 in a spike (SETUHAUL_HOLD_TTL_NORMAL_MIN / SETUHAUL_HOLD_TTL_SPIKE_MIN)."""
+    return _int_env("SETUHAUL_HOLD_TTL_SPIKE_MIN", 5, 1, 120) if spike_mode() else _int_env("SETUHAUL_HOLD_TTL_NORMAL_MIN", 10, 1, 120)
+
+
+def clarify_limit() -> int:
+    """Clarifying follow-ups allowed before the case goes to a human (class guidance: at most 2)."""
+    return _int_env("SETUHAUL_CLARIFY_LIMIT", 2, 1, 5)

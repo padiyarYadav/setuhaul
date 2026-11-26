@@ -95,7 +95,7 @@ class HoldArgs(Args):
 class EscalateArgs(Args):
     shipment_id: str | None = Field(None, max_length=40)
     reason_code: Literal["NO_FEASIBLE_SLOT", "SAFETY", "CONTRADICTORY_DATA", "PENALTY_DISPUTE", "AMBIGUOUS_SHIPMENT",
-                         "DRIVER_REQUEST", "OTHER"]
+                         "DRIVER_REQUEST", "CLARIFICATION_LIMIT", "DRIVER_NO_RESPONSE", "OTHER"]
     summary: str = Field(max_length=500)
 
 
@@ -496,6 +496,8 @@ NEXT_STEP = {
     "PENALTY_DISPUTE": "Operations/commercial: review penalty exposure with the carrier.",
     "AMBIGUOUS_SHIPMENT": "Operations: confirm which shipment the driver means and update the thread.",
     "DRIVER_REQUEST": "Operations: the driver asked for a person; call them back.",
+    "CLARIFICATION_LIMIT": "Operations: two clarifying questions did not get the facts needed (delay, arrival time or finish time); call the driver and fill them in.",
+    "DRIVER_NO_RESPONSE": "Operations: options were offered, the driver was nudged twice and did not answer; try to reach the driver, then decide.",
     "OTHER": "Operations: review the thread and decide.",
 }
 UNTRUSTED = "[driver-reported text, untrusted] "

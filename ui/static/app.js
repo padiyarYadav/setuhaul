@@ -299,7 +299,7 @@ function showOps() {
   }
   var extra = [h("span", { class: "dot", title: "Auto-refresh" }), h("span", { class: "muted small" }, "Auto-refresh 15s"), staleOps];
   mount(h("div", {}, topbar("Role: Ops", extra), h("main", { class: "wide col", style: "gap:16px" }, opsTabs("handoffs"),
-    h("div", { class: "split" }, h("section", { class: "col" }, h("div", { class: "row between" }, h("h2", {}, "Ops hand-offs"), count), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/reconcile").then(function (r) { toast(r.status === 200 ? "Bad-data sweep done: " + (r.body.actions || []).length + " action(s)." : "Sweep failed."); load(); }); } }, "Run bad-data sweep"), chips, list), h("section", {}, panel))), footer()));
+    h("div", { class: "split" }, h("section", { class: "col" }, h("div", { class: "row between" }, h("h2", {}, "Ops hand-offs"), count), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/reconcile").then(function (r) { toast(r.status === 200 ? "Bad-data sweep done: " + (r.body.actions || []).length + " action(s)." : "Sweep failed."); load(); }); } }, "Run bad-data sweep"), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/ladder").then(function (r) { toast(r.status === 200 ? "Escalation ladder done: " + (r.body.actions || []).length + " action(s)." : "Ladder failed."); load(); }); } }, "Run escalation ladder"), chips, list), h("section", {}, panel))), footer()));
   drawChips(); load(); every(15000, load);
 }
 

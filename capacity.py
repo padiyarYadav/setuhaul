@@ -21,7 +21,9 @@ import config
 import db
 import scheduler as sc
 
-HOLD_TTL = timedelta(minutes=5)
+def hold_ttl() -> timedelta:
+    """How long an offered slot is held: 10 minutes, 5 in a spike (config)."""
+    return timedelta(minutes=config.hold_ttl_minutes())
 PENDING_TTL = timedelta(minutes=30)   # the DEFAULT only; the live value is pending_ttl() (SETUHAUL_PENDING_TTL_MIN)
 
 
@@ -144,7 +146,7 @@ def _confirmed_hold_result(conn, h) -> Result:
 
 def hold_slot(conn: sqlite3.Connection, driver_id: str, shipment_id: str, slot_id: str, now: datetime,
               idempotency_key: str, *, eta: datetime | None = None, latest_finish: datetime | None = None) -> Result:
-    """Reserve a slot for HOLD_TTL. The same (driver, key) replays the original result; a new hold replaces this
+    """Reserve a slot for hold_ttl() (10 minutes, 5 in a spike). The same (driver, key) replays the original result; a new hold replaces this
     shipment's previous live hold. Losing a race returns the reason plus fresh alternatives."""
     now, eta, latest_finish = sc._aware(now, "now"), sc._aware(eta, "eta"), sc._aware(latest_finish, "latest_finish")
     sc._need_rows(conn)
@@ -173,7 +175,7 @@ def hold_slot(conn: sqlite3.Connection, driver_id: str, shipment_id: str, slot_i
             return _fail(f.reason, f.detail)
         conn.execute("UPDATE slot_holds SET hold_status='RELEASED', updated_at=? WHERE shipment_id=? AND hold_status='HELD'",
                      (_iso(now), shipment_id))
-        hold_id, expires = f"HLD-{uuid.uuid4().hex[:12]}", now + HOLD_TTL
+        hold_id, expires = f"HLD-{uuid.uuid4().hex[:12]}", now + hold_ttl()
         try:
             conn.execute(
                 "INSERT INTO slot_holds(hold_id,slot_id,shipment_id,driver_id,hold_status,idempotency_key,created_at,"
