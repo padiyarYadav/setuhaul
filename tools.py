@@ -411,9 +411,13 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."}
     if held_back:
         out["must_tell_driver"] = ["The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."]
+    position_no_slot = None
     lastn = ctx.conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (a.shipment_id,)).fetchone()
     if res.eta and lastn and (lastn["note"] or "").startswith("[POSITION]"):
-        out.setdefault("must_tell_driver", []).append(f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned.")
+        if options:
+            out.setdefault("must_tell_driver", []).append(f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned.")
+        else:
+            position_no_slot = f"Our tracking gives {res.eta:%H:%M} as your arrival and no slot is available for that time, so the operations team will contact you. Nothing is promised until they do."
     if not options:
         # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
         # when no feasible slot exists the hand-off is written here, and the model only relays it.
@@ -423,6 +427,8 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
         out["no_option_reasons"] = dict(res.rejected)
         out["escalated"] = True
         out["handoff_id"] = h.get("handoff_id")
+        if position_no_slot and "error" not in h:      # only said when the hand-off really exists
+            out.setdefault("must_tell_driver", []).append(position_no_slot)
         out["message_for_driver"] = h["message_for_driver"]
         out["instruction"] = ("No feasible slot exists and the case has ALREADY been handed to the operations team. Tell the driver plainly "
                               "that no safe slot is available and that a person will follow up. Do not offer or invent other slots.")
