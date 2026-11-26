@@ -51,3 +51,5 @@ Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see th
 | edge cases | evidence/edge-cases/01-edge-cases-before-after.md (`python scripts/scenario_run.py --edge-only`) | APT1013A released, APT1014A rejected with a reason code and a compatible slot offered, APT1005 flagged and never changed, replacement proposed for approval | written; screenshot of the terminal pending |
 | integrity | evidence/integrity/02-concurrency-with-edge-cases.txt | 8 drivers one slot, sweep off and on, 30 repeats | written; screenshot pending |
 | audit | audit/findings.md (item 6 section), evidence/01-data-audit/14-bad-data-class-guidance.txt | the real bad-data findings before any fix | written |
+
+| edge cases | evidence/ownership/01-before-after.md, evidence/ladder/01-ladder-run.md, evidence/solver/01-score-vs-fcfs.md | facility ownership (`scripts/ownership_demo.py`), escalation ladder (`scripts/ladder_demo.py`), priority score vs first come first served (`scripts/solver_demo.py`) | written; screenshots of the terminals pending |

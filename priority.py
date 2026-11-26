@@ -1,18 +1,16 @@
 """Priority policy (decision 7): OFFER-TIME ordering only. The database transaction stays the only arbiter of who gets a slot.
 
-Rank of a waiting truck, compared as a tuple (higher wins):
-  1. effective priority: CRITICAL 3, HIGH 2, NORMAL 1, LOW 0; a perishable (temperature-controlled) load counts as at least HIGH
-  2. its current appointment is broken: the truck loses something it already had (1) or not (0)
+Rank of a waiting truck = the deterministic score of solver.py (urgency, cargo, lost appointment, the vehicle's next shipment; higher wins).
   Equal rank: first come, first served, decided by the database transaction as before. No rank beats the transaction.
 
 What the policy does: when a driver asks for options, the single earliest slot that a STRICTLY higher-ranked truck at the same facility is waiting for
 is left out of their list, so that truck is offered it first. Nothing is reserved or held for anyone. What it never does:
   - it never starves: if leaving the protected slots out would leave a driver with NO option, they are shown the protected ones after all
     (the policy reorders who is offered what first; it does not take capacity away)
-  - it never protects forever: a truck is 'waiting' only while its driver is actively messaging (no gap longer than WINDOW) and has been for at most
-    MAX_PROTECTION in one stretch (a pause longer than WINDOW resets it), and it has no live hold or request yet. A truck that just chats cannot keep a slot hidden
+  - it never protects forever: a truck is 'waiting' only while its driver is actively messaging (no gap longer than the batch window) and has been for at most
+    MAX_PROTECTION in one stretch (a pause longer than the window resets it), and it has no live hold or request yet. A truck that just chats cannot keep a slot hidden
   - it never decides a booking, never changes a hold, never touches a held or booked slot
-ASSUMPTIONS to confirm with the client: perishable counts as HIGH; the window is 15 minutes; one stretch protects for at most 30 minutes; at most the 5 highest-ranked
+ASSUMPTIONS to confirm with the client: perishable counts as HIGH; the batch window is 5 minutes (config); one stretch protects for at most 30 minutes; at most the 5 highest-ranked
 waiting trucks protect a slot each. Note: up to 5 slots can be left out of a lower-ranked driver's list, and that driver is told so in plain words."""
 from __future__ import annotations
 
@@ -20,11 +18,12 @@ import logging
 import sqlite3
 from datetime import datetime, timedelta
 
+import config
 import db
 import scheduler as sc
+import solver
 
 PRIO = {"LOW": 0, "NORMAL": 1, "HIGH": 2, "CRITICAL": 3}
-WINDOW = timedelta(minutes=15)
 MAX_PROTECTION = timedelta(minutes=30)
 MAX_PROTECTORS = 5
 MAX_CANDIDATES = 20
@@ -32,33 +31,34 @@ CLOSED = ("RESOLVED", "CANCELLED", "DUPLICATE", "ESCALATED")
 log = logging.getLogger("setuhaul.priority")
 
 
+def window() -> timedelta:
+    """The batch window: requests contend only if both drivers were active within it (config SETUHAUL_BATCH_WINDOW_MIN, default 5)."""
+    return timedelta(minutes=config.batch_window_minutes())
+
+
 def effective_priority(sh) -> int:
     base = PRIO[sh["priority_code"]]
     return max(base, PRIO["HIGH"]) if sh["temperature_control_required"] else base
 
 
-def rank(conn: sqlite3.Connection, shipment_id: str, now: datetime) -> tuple[int, int]:
-    sh = conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (shipment_id,)).fetchone()
-    appt = conn.execute("SELECT appointment_id, slot_id FROM appointments WHERE shipment_id=? AND is_current=1 AND appointment_status IN "
-                        "('PENDING_CONFIRMATION','CONFIRMED')", (shipment_id,)).fetchone()
-    lost = 0
-    if appt:
-        lost = 0 if sc.check_feasibility(conn, shipment_id, appt["slot_id"], now, ignore_appointment_id=appt["appointment_id"]).ok else 1
-    return effective_priority(sh), lost
+def rank(conn: sqlite3.Connection, shipment_id: str, now: datetime) -> tuple[int]:
+    """The deterministic priority score (solver.py: urgency, cargo, lost appointment, vehicle's next shipment) as a one-element tuple: higher wins."""
+    return (solver.score(conn, shipment_id, now).total,)
 
 
 def active_stretch_start(conn: sqlite3.Connection, driver_id: str, now: datetime) -> datetime | None:
-    """Start of the driver's current stretch of continuous messaging (no gap longer than WINDOW), or None if they are not actively writing.
+    """Start of the driver's current stretch of continuous messaging (no gap longer than the batch window), or None if they are not actively writing.
     Future timestamps never count. Bounded: the caller refuses a stretch older than MAX_PROTECTION."""
+    gap = window()   # read the config once
     rows = conn.execute("SELECT m.message_ts FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id "
                         "WHERE t.driver_id=? AND m.sender_type='DRIVER' ORDER BY m.message_ts DESC LIMIT 200", (driver_id,)).fetchall()
     times = [sc._dt(r[0]) for r in rows]
     times = [t for t in times if t <= now]
-    if not times or now - times[0] > WINDOW:
+    if not times or now - times[0] > gap:
         return None
     start = times[0]
     for t in times[1:]:
-        if start - t > WINDOW:
+        if start - t > gap:
             break
         start = t
     return start
@@ -109,7 +109,7 @@ def protected_slots(conn: sqlite3.Connection, shipment_id: str, now: datetime) -
                 continue
             if r > mine:
                 higher.append((r, c))
-        higher.sort(key=lambda x: (-x[0][0], -x[0][1], x[1]["since"]))
+        higher.sort(key=lambda x: (-x[0][0], x[1]["since"], x[1]["shipment_id"]))   # score, then longest waiting, then id: fully deterministic
         protected: set[str] = set()
         n = 0
         for _, c in higher[:MAX_PROTECTORS]:

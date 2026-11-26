@@ -7,6 +7,7 @@ import pytest
 import capacity as cap
 import chat_store
 import priority
+import solver
 import scheduler as sc
 import tools
 from conftest import NOW, driver_of
@@ -49,20 +50,21 @@ def times(options):
 
 # ---- rank -------------------------------------------------------------------------------------------------------------------
 def test_rank_orders_critical_high_perishable_normal_low_and_a_lost_appointment(conn):
-    r = lambda s: priority.rank(conn, s, NOW)
-    assert [r(x)[0] for x in ("SHP1009", "SHP1006", "SHP1012", "SHP1003")] == [3, 2, 1, 0]               # CRITICAL, HIGH, NORMAL, LOW
-    assert r("SHP1012") == (1, 0)                                                                         # a healthy appointment is not 'lost'
-    assert r("SHP1006") == (2, 1)                                                                         # seed fact (audit issue 3): its ETA is after its slot ends
-    conn.execute("UPDATE shipments SET temperature_control_required=1 WHERE shipment_id='SHP1003'")     # a LOW load that is perishable counts as HIGH
-    assert r("SHP1003")[0] == 2 and r("SHP1010")[0] == 2                                                 # (and the seeded reefer, HIGH)
-    assert r("SHP1005") == (2, 1)                                                                         # HIGH, and its confirmed slot is on a broken dock: 'lost'
-    assert r("SHP1005") == r("SHP1006") > r("SHP1012")                                                    # both HIGH and both 'lost': tied; either beats NORMAL
+    sc_ = lambda s: solver.score(conn, s, NOW)
+    totals = [sc_(x).total for x in ("SHP1009", "SHP1006", "SHP1012", "SHP1003")]
+    assert totals == sorted(totals, reverse=True) and len(set(totals)) == 4                               # CRITICAL > HIGH > NORMAL > LOW
+    assert (sc_("SHP1012").urgency, sc_("SHP1012").lost) == (100, 0)                                      # a healthy appointment is not 'lost'
+    assert (sc_("SHP1006").urgency, sc_("SHP1006").lost) == (200, 20)                                     # seed fact (audit issue 3): its ETA is after its slot ends
+    conn.execute("UPDATE shipments SET temperature_control_required=1 WHERE shipment_id='SHP1003'")     # a LOW load that is perishable counts as HIGH, plus the cargo bonus
+    assert (sc_("SHP1003").urgency, sc_("SHP1003").cargo) == (200, 15) and sc_("SHP1010").urgency == 200
+    assert sc_("SHP1005").lost == 20 and sc_("SHP1005").urgency == 200                                    # HIGH, and its confirmed slot is on a broken dock: 'lost'
+    assert priority.rank(conn, "SHP1005", NOW) > priority.rank(conn, "SHP1012", NOW)
+    assert "urgency" in sc_("SHP1005").explain()
     conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0 WHERE shipment_id='SHP1006' AND appointment_status IN ('CONFIRMED','PENDING_CONFIRMATION')")
-    assert r("SHP1006") == (2, 0) and r("SHP1005") > r("SHP1006")                                         # losing a booking beats an equal priority
-    assert r("SHP1009")[1] == 1 and r("SHP1009") > r("SHP1005")                                           # seed fact: the CRITICAL truck's 75 min unload cannot use its slot either
+    assert sc_("SHP1005").total - sc_("SHP1006").total == 10                                              # equal HIGH: SHP1005 lost its slot (+20), SHP1006 has a next shipment (+10)
+    conn.execute("UPDATE shipments SET current_status='COMPLETED' WHERE vehicle_id=(SELECT vehicle_id FROM shipments WHERE shipment_id='SHP1006') AND shipment_id<>'SHP1006'")
+    assert sc_("SHP1005").total - sc_("SHP1006").total == solver.LOST_APPOINTMENT == 20                  # a lost appointment is worth exactly 20 on top of an equal priority
 
-
-# ---- who counts as waiting ---------------------------------------------------------------------------------------------------
 def test_only_actively_waiting_trucks_at_the_same_facility_protect_a_slot(conn):
     me = "SHP1012"
     assert priority.waiting_competitors(conn, me, NOW) == []                                          # at the snapshot no seeded truck is actively waiting
@@ -165,7 +167,7 @@ def test_a_higher_ranked_truck_with_a_broken_appointment_outranks_an_equal_prior
 
 def test_a_perishable_load_is_protected_like_a_high_priority_one(conn):
     conn.execute("UPDATE shipments SET priority_code='NORMAL' WHERE shipment_id='SHP1010'")             # a NORMAL reefer: still counts as HIGH (perishable)
-    assert priority.rank(conn, "SHP1010", NOW)[0] == 2 and priority.rank(conn, "SHP1010", NOW) > priority.rank(conn, "SHP1012", NOW)
+    assert solver.score(conn, "SHP1010", NOW).urgency == 200 and priority.rank(conn, "SHP1010", NOW) > priority.rank(conn, "SHP1012", NOW)
 
 
 def test_the_priority_counts_appear_in_the_rejection_reasons(conn):
@@ -181,7 +183,8 @@ def says_at(conn, ship, when):
     chat_store.add_message(conn, chat_store.open_thread(conn, drv, NOW), "DRIVER", "thanks", when, sender_ref=drv)
 
 
-def test_a_truck_that_only_chats_cannot_keep_a_slot_hidden_for_more_than_30_minutes(conn):
+def test_a_truck_that_only_chats_cannot_keep_a_slot_hidden_for_more_than_30_minutes(conn, monkeypatch):
+    monkeypatch.setenv("SETUHAUL_BATCH_WINDOW_MIN", "15")                                             # this test is about the 30-minute cap: messages every 10 minutes need a 15-minute window
     waiting(conn, "SHP1006")                                                                             # first message at NOW
     for m in (10, 20, 30):
         says_at(conn, "SHP1006", NOW + timedelta(minutes=m))                                             # then a 'thanks' every 10 minutes
@@ -206,7 +209,8 @@ def test_the_newest_exception_decides_whether_a_truck_is_waiting(conn):
     assert priority.waiting_competitors(conn, "SHP1012", NOW + timedelta(minutes=2)) == []               # the newer exception needs information: not waiting
 
 
-def test_equal_rank_protectors_are_ordered_by_who_has_been_waiting_longest(conn):
+def test_equal_rank_protectors_are_ordered_by_who_has_been_waiting_longest(conn, monkeypatch):
+    monkeypatch.setenv("SETUHAUL_BATCH_WINDOW_MIN", "15")
     waiting(conn, "SHP1006", now=NOW - timedelta(minutes=8))
     says_at(conn, "SHP1006", NOW)
     waiting(conn, "SHP1016", delay=40, now=NOW - timedelta(minutes=2))
