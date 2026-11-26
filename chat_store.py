@@ -16,15 +16,32 @@ def _ts(dt: datetime) -> str:
     return db.iso(dt)
 
 
-def _open_thread_tx(conn: sqlite3.Connection, driver_id: str, now: datetime) -> str:
-    """The driver's live thread (seeded history is continued), or a new one. Caller owns the transaction."""
-    r = conn.execute(f"SELECT thread_id FROM chat_threads WHERE driver_id=? AND thread_status IN ({','.join('?' * len(LIVE))}) "
-                     "ORDER BY opened_at DESC, rowid DESC LIMIT 1", (driver_id, *LIVE)).fetchone()
-    if r:
-        return r["thread_id"]
+def _open_thread_tx(conn: sqlite3.Connection, driver_id: str, now: datetime, session_id: str | None = None, trip_id: str | None = None) -> str:
+    """The driver's live thread, or a new one. Caller owns the transaction.
+    Without a session (scripts, tests, the supplied history): the driver's newest live thread, as before.
+    With a session: ONE conversation per (session, trip). A live thread of this session for this trip is continued; with no trip known yet the session's newest
+    live thread is continued; a live thread with no session (the supplied history) is adopted once and stamped with this session; otherwise a new thread is made."""
+    live = conn.execute(f"SELECT thread_id, shipment_id, session_id FROM chat_threads WHERE driver_id=? AND thread_status IN ({','.join('?' * len(LIVE))}) "
+                        "ORDER BY opened_at DESC, rowid DESC", (driver_id, *LIVE)).fetchall()
+    if session_id is None:   # legacy (no session): only threads that belong to no session, so a login session's conversation is never mixed into it
+        legacy = next((r for r in live if r["session_id"] is None), None)
+        if legacy is not None:
+            return legacy["thread_id"]
+    else:
+        mine = [r for r in live if r["session_id"] == session_id]
+        pick = None
+        if trip_id:
+            pick = next((r for r in mine if r["shipment_id"] == trip_id), None) or next((r for r in mine if r["shipment_id"] is None), None)
+        elif mine:
+            pick = mine[0]
+        if pick is None:   # adopt a thread that belongs to no session (the supplied chat history), if it is about this trip or about none yet
+            pick = next((r for r in live if r["session_id"] is None and (trip_id is None or r["shipment_id"] in (None, trip_id))), None)
+        if pick is not None:
+            conn.execute("UPDATE chat_threads SET session_id=COALESCE(session_id, ?), shipment_id=COALESCE(shipment_id, ?) WHERE thread_id=?", (session_id, trip_id, pick["thread_id"]))
+            return pick["thread_id"]
     tid = f"THR-{uuid.uuid4().hex[:10]}"
-    conn.execute("INSERT INTO chat_threads(thread_id,driver_id,shipment_id,opened_at,thread_status,thread_intent) "
-                 "VALUES (?,?,NULL,?, 'OPEN','UNKNOWN')", (tid, driver_id, _ts(now)))
+    conn.execute("INSERT INTO chat_threads(thread_id,driver_id,shipment_id,opened_at,thread_status,thread_intent,session_id) "
+                 "VALUES (?,?,?,?, 'OPEN','UNKNOWN',?)", (tid, driver_id, trip_id, _ts(now), session_id))
     return tid
 
 
@@ -43,7 +60,7 @@ def add_message(conn, thread_id: str, sender_type: str, text: str, now: datetime
 
 
 def claim_driver_message(conn, driver_id: str, text: str, external_id: str | None, now: datetime, *,
-                         stale_after_s: int = 120, stale_reply: str | None = None):
+                         stale_after_s: int = 120, stale_reply: str | None = None, session_id: str | None = None, trip_id: str | None = None):
     """('new', thread_id, message_id) or ('duplicate', thread_id, stored_reply_or_None).
     One transaction, so two copies cannot both be 'new'. Duplicates are found across ALL of this driver's threads (an
     escalation closes the live thread, but a retry of the same message must still be recognised) and the reply is looked up
@@ -62,7 +79,7 @@ def claim_driver_message(conn, driver_id: str, text: str, external_id: str | Non
                     add_message(conn, prior["thread_id"], "AGENT", stale_reply, now, sender_ref=f"reply-to:{prior['chat_message_id']}")
                     return "duplicate", prior["thread_id"], stale_reply
                 return "duplicate", prior["thread_id"], (rep["message_text"] if rep else None)
-        thread_id = _open_thread_tx(conn, driver_id, now)
+        thread_id = _open_thread_tx(conn, driver_id, now, session_id, trip_id)
         return "new", thread_id, add_message(conn, thread_id, "DRIVER", text, now, sender_ref=driver_id, external_id=external_id)
 
 

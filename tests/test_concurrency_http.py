@@ -29,8 +29,9 @@ class RaceLLM:
         return AssistantTurn(tool_calls=(ToolCall(id="c1", name="hold_option", args={"shipment_id": ship, "option_number": int(num)}),))
 
 
-@pytest.fixture()
-def api_client(tmp_path, monkeypatch):
+@pytest.fixture(params=["off", "on"], ids=["reconcile-off", "reconcile-on"])
+def api_client(tmp_path, monkeypatch, request):
+    monkeypatch.setenv("SETUHAUL_RECONCILE", request.param)   # 'on': the bad-data sweep (rules a, b, c) runs inside the same requests that race for the slot
     monkeypatch.setenv("AUTH_SECRET", SECRET)
     monkeypatch.setenv("DB_PATH", str(tmp_path / "race.db"))
     monkeypatch.setenv("SETUHAUL_DEMO_START", "2026-08-04T10:15:00+05:30")   # the seed is a snapshot of 4 Aug 2026

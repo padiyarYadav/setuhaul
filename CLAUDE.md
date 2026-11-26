@@ -119,9 +119,20 @@ on its own: add lines like `[ ] screenshot: LangSmith trace of failure -> eviden
 list the screenshots still pending so Yadi can capture them (Win+Shift+S or Cmd+Shift+4). Playwright for local UI screenshots only after asking (cost/setup).
 Keep evidence/INDEX.md: one row per case with status (written / screenshot done / on slide). Commit evidence with the feature PR.
 
+## Class guidance, Nov 24 (details and mapping in docs/class-guidance-nov24.md; NOT STARTED until Yadi approves the plan there)
+1 Auth gate: reject a driver with no IN_PROGRESS shipment; one conversation per trip keyed (session_id, trip_id). 2 Structured next_best_action before any tool call (ACKNOWLEDGE_ON_TIME,
+ASK_CLARIFY, OFFER_SLOTS, ESCALATE, ANSWER_STATUS); scheduling tools only for OFFER_SLOTS; claim-vs-action check (never "done" unless a tool succeeded). 3 Metric unnecessary_scheduling_rate scored by an
+LLM judge, 5 test conversations incl. "I'm arriving on time", results in evidence/evals/. 4 Escalation ladder: max 2 clarifying follow-ups then escalate; option timeout config (10 min normal, 5 spike),
+nudge once, message again, admin ticket + email; calls only as a future-plan slide. 5 Facility ownership flag: OWN = direct booking, THIRD_PARTY = confirmation request with 2-3 tentative times and a
+timeout (30 min, configurable). 6 Bad data: shipments sharing one confirmed slot (SQL proof in audit/findings.md), resolved deterministically by priority, shown in the scenario run. 7 Solver: priority
+score (urgency, cargo, vehicle next shipment), batch only contended requests in a 5-minute window (config), atomic transaction still commits; assume 5 coordinators always available. 8 ETA: optional
+driver-shared GPS primary, driver claim cross-checked, buffers (gate entry 15 min, load/unload) in config. 9 SQL pre-written only (LLM never writes SQL), secrets from env + SSM Parameter Store plan,
+PII masked with regex + Presidio + an eval for misses. No WhatsApp, no multi-language.
+
 ## Docs index (read on demand, do not load all)
 - docs/backend-spec.md: DB source, states, feasibility rules, hold/confirm transactions, ETA rule, priority policy, tools, hand-off record, tests. READ before touching db, scheduler or capacity code.
 - docs/observability-evals-guardrails.md: LangSmith, failure taxonomy, evaluators, guardrails, the failure story. READ before adding tracing, evals or guardrails.
+- docs/class-guidance-nov24.md: the nine items from the Nov 24 class, our mapping, assumptions, open decisions. READ before starting any of them.
 - docs/presentation-and-boundaries.md: 10-minute outline, agent/human boundaries, scheduling tool, deployment talk-track. READ before slides, readout or scope questions.
 Rule: if a doc and this file disagree, ask Yadi. Update the doc when a decision changes.
 
@@ -191,3 +202,48 @@ cost tokens, so do not point it at the brief, transcript or logs. Rebuild after 
 ## Working agreement for Claude Code
 Plan first and wait for approval on anything touching the schema. Small steps, run tests after each, small commits.
 Keep decisions in code, not in prompts. Do not edit the original DB: work on a copy (setuhaul_work.db).
+
+<!-- gitnexus:start -->
+# GitNexus — Code Intelligence
+
+This project is indexed by GitNexus as **setuhaul** (1787 symbols, 5092 relationships, 143 execution flows).
+
+> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
+
+## Always Do
+
+- **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
+- **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
+- MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
+- **MUST treat `risk: UNKNOWN` as unresolved, not as low.** An empty caller set is not evidence the symbol is unused — it can also mean the callers are not resolvable by the index (plain-object property access, dynamic dispatch, cross-language calls). `impact` pairs `UNKNOWN` with a `riskNote` saying so. Confirm with a text search before treating the symbol as safe to change or delete; do not proceed on the strength of a zero.
+- **MUST use `query({search_query: "concept"})` for concepts/flows, `context({name: "symbolName"})` for a named symbol, or `impact` for blast radius, on read-only callers, dependencies, imports, or execution flow.** Graph first; text search only for empty/`UNKNOWN`/literals.
+- For security review, `explain({target: "fileOrSymbol"})` lists taint findings (source→sink flows; needs `analyze --pdg`).
+
+## Never Do
+
+- NEVER edit a function, class, or method before MCP/CLI impact analysis.
+- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis, and never read `UNKNOWN` as an all-clear — it means the walk could not answer, which is the one verdict that requires confirming by other means.
+- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
+- NEVER commit before MCP/CLI graph change analysis.
+
+## Resources
+
+| Resource | Use for |
+| --- | --- |
+| `gitnexus://repo/setuhaul/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/setuhaul/clusters` | All functional areas |
+| `gitnexus://repo/setuhaul/processes` | All execution flows |
+| `gitnexus://repo/setuhaul/process/{name}` | Step-by-step execution trace |
+
+## CLI
+
+| Task | Read this skill file |
+| --- | --- |
+| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
+| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
+| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
+| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
+| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
+| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
+
+<!-- gitnexus:end -->

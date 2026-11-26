@@ -300,6 +300,7 @@ def test_constructor_requires_a_key_and_model():
 # ---- end to end through the real service with the real adapter on a mocked wire ---------------------------------------------
 def test_full_turn_through_service_with_the_openrouter_adapter(conn):
     script = iter([
+        ok_response('{"next_best_action": "ASK_CLARIFY"}'),                                   # the decision step comes first, before any tool call
         ok_response("", [{"id": "t1", "type": "function", "function": {"name": "get_my_shipments", "arguments": "{}"}}]),
         ok_response("You have one active shipment, SHP1012."),
     ])
@@ -311,7 +312,9 @@ def test_full_turn_through_service_with_the_openrouter_adapter(conn):
 
     out = service.handle_chat(conn, make(handler), "DRV012", "hi, call me 9876543210", NOW, "wa-or-1")
     assert out["status"] == "ok" and out["tools"] == ["get_my_shipments"] and "SHP1012" in out["reply"]
-    assert len(wire) == 2 and wire[1]["messages"][-1]["role"] == "tool"
+    assert len(wire) == 3 and wire[2]["messages"][-1]["role"] == "tool"
+    assert wire[0]["max_tokens"] == 40 and "tools" not in wire[0]                           # the decision step: tiny output cap, no tools
+    assert "list_options" not in json.dumps(wire[1].get("tools"))                           # a scheduling tool is not even offered outside OFFER_SLOTS
     assert "9876543210" not in json.dumps(wire)                                              # the phone number never reached the provider
     stored = conn.execute("SELECT message_text FROM chat_messages WHERE external_message_id='wa-or-1'").fetchone()[0]
     assert "9876543210" in stored                                                            # our own database keeps the original

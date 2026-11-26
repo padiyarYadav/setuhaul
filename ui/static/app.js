@@ -97,7 +97,7 @@ function showLogin(msg, kind) {
       p.then(function (r) {
         btn.disabled = false;
         if (r.status === 200) { S.token = r.body.token; S.role = r.body.role; store("tok", S.token); store("role", S.role); route(); return; }
-        msg = r.status === 429 ? "Too many attempts. Try again in 15 minutes." : r.status === 401 ? "Those details are not right." : "Sign-in is not available right now.";
+        msg = r.status === 429 ? "Too many attempts. Try again in 15 minutes." : r.status === 401 ? "Those details are not right." : r.status === 403 ? "You have no trip in progress. Ask your carrier to start your trip." : "Sign-in is not available right now.";
         draw();
       }).catch(function () { btn.disabled = false; msg = "Cannot reach the service. Check your connection."; draw(); });
     }
@@ -203,7 +203,7 @@ function showWarehouse() {
           h("button", { class: "btn sm", onclick: function () { act1(q, "reject"); } }, "Reject")) : h("span", { class: "muted small" }, "Read-only");
         tb.append(h("tr", {}, h("td", { class: "mono" }, q.shipment_id), h("td", { class: "mono" }, q.slot),
           h("td", {}, h("span", { class: "badge b-" + q.priority }, q.priority)),
-          h("td", {}, h("div", { class: "row", style: "flex-wrap:wrap" }, q.perishable ? h("span", { class: "tag" }, "Perishable") : null, q.replaces_existing ? h("span", { class: "tag" }, "Replaces existing booking") : null)),
+          h("td", {}, h("div", { class: "row", style: "flex-wrap:wrap" }, q.perishable ? h("span", { class: "tag" }, "Perishable") : null, q.replaces_existing ? h("span", { class: "tag" }, "Replaces existing booking") : null, q.system_proposal ? h("span", { class: "tag", title: "Proposed by the system for your approval; the confirmed booking is unchanged until you approve" }, "System proposal") : null)),
           h("td", { class: "mono" }, hhmm(q.requested_at)),
           h("td", { class: "mono", style: q.lapsed ? "color:var(--bad);font-weight:700" : "" }, q.lapsed ? "Lapsed" : "Expires " + hhmm(q.expires_at)), h("td", {}, act)));
       });
@@ -299,7 +299,7 @@ function showOps() {
   }
   var extra = [h("span", { class: "dot", title: "Auto-refresh" }), h("span", { class: "muted small" }, "Auto-refresh 15s"), staleOps];
   mount(h("div", {}, topbar("Role: Ops", extra), h("main", { class: "wide col", style: "gap:16px" }, opsTabs("handoffs"),
-    h("div", { class: "split" }, h("section", { class: "col" }, h("div", { class: "row between" }, h("h2", {}, "Ops hand-offs"), count), chips, list), h("section", {}, panel))), footer()));
+    h("div", { class: "split" }, h("section", { class: "col" }, h("div", { class: "row between" }, h("h2", {}, "Ops hand-offs"), count), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/reconcile").then(function (r) { toast(r.status === 200 ? "Bad-data sweep done: " + (r.body.actions || []).length + " action(s)." : "Sweep failed."); load(); }); } }, "Run bad-data sweep"), chips, list), h("section", {}, panel))), footer()));
   drawChips(); load(); every(15000, load);
 }
 

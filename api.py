@@ -13,6 +13,7 @@ import hmac
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -27,8 +28,10 @@ import clock
 import console
 import db
 import ratelimit
+import reconcile
 import redact
 import service
+import trips
 from llm import LLM, NotConfigured
 
 VERSION = "0.3.0"
@@ -83,7 +86,7 @@ if os.path.isdir(os.path.join(UI_DIR, "static")):
 @functools.lru_cache(maxsize=1)
 def _openrouter(api_key: str, model: str) -> LLM:
     from llm_openrouter import OpenRouterLLM   # imported lazily: the tests and a model-less start do not need httpx
-    return OpenRouterLLM(api_key, model)
+    return OpenRouterLLM(api_key, model, nba_model=os.environ.get("OPENROUTER_NBA_MODEL") or None)   # the next-best-action step: the cheapest model
 
 
 def get_llm() -> LLM:
@@ -96,6 +99,9 @@ def get_llm() -> LLM:
 
 
 # ---- authentication ------------------------------------------------------------------------------------------------------------
+NO_TRIP = "You have no trip in progress. Ask your carrier to start your trip."
+
+
 def _secret() -> str:
     secret = os.environ.get("AUTH_SECRET", "")
     if len(secret) < 16:   # unset or too short to sign safely: fail closed with 503, never a 500 after a valid credential
@@ -114,18 +120,25 @@ def _principal(authorization: str | None) -> auth.Principal:
     return p
 
 
-def current_driver(authorization: str | None = Header(default=None)) -> str:
-    """driver_id from a verified, unexpired DRIVER token for an ACTIVE driver; otherwise 401 (a role token is 403)."""
+def current_session(authorization: str | None = Header(default=None)) -> auth.Principal:
+    """The verified DRIVER principal (driver id + login session id) for an ACTIVE driver who has a trip in progress; 401 otherwise (a role token is 403,
+    and so is a driver whose trips are all ASSIGNED, COMPLETED or CANCELLED: the auth gate)."""
     p = _principal(authorization)
     if p.role != "driver":
         raise HTTPException(status_code=403, detail="forbidden")
     conn = db.connect()
     try:
         row = conn.execute("SELECT driver_status FROM drivers WHERE driver_id=?", (p.subject,)).fetchone()
+        if row is None or row["driver_status"] != "ACTIVE":
+            raise HTTPException(status_code=401, detail="unauthorized")
+        if not trips.has_trip_in_progress(conn, p.subject):
+            raise HTTPException(status_code=403, detail=NO_TRIP)
     finally:
         conn.close()
-    if row is None or row["driver_status"] != "ACTIVE":
-        raise HTTPException(status_code=401, detail="unauthorized")
+    return p
+
+
+def current_driver(p: auth.Principal = Depends(current_session)) -> str:
     return p.subject
 
 
@@ -184,7 +197,15 @@ def login(body: LoginIn, request: Request):
         raise HTTPException(status_code=401, detail="invalid credentials")
     login_failures.succeed(pair)
     phone_failures.succeed(phone)                        # NOT the address counter: one valid login must not buy unlimited guesses against other phones
-    return {"token": auth.issue_token(driver_id, secret, int(time.time()), 8 * 3600), "expires_in": 8 * 3600, "role": "driver"}
+    conn = db.connect()
+    try:
+        has_trip = trips.has_trip_in_progress(conn, driver_id)
+    finally:
+        conn.close()
+    if not has_trip:                                     # the auth gate: credentials were right, but there is nothing for this assistant to do without a trip under way
+        raise HTTPException(status_code=403, detail=NO_TRIP)
+    sid = secrets.token_hex(6)                           # a new conversation key at every login: one conversation per (session, trip)
+    return {"token": auth.issue_token(driver_id, secret, int(time.time()), 8 * 3600, session_id=sid), "expires_in": 8 * 3600, "role": "driver"}
 
 
 @app.post("/auth/operator-login")
@@ -229,12 +250,13 @@ def health():
 
 # ---- driver ----------------------------------------------------------------------------------------------------------------------
 @app.post("/chat")
-def chat(body: ChatIn, driver_id: str = Depends(current_driver), llm: LLM = Depends(get_llm)):
+def chat(body: ChatIn, p: auth.Principal = Depends(current_session), llm: LLM = Depends(get_llm)):
+    driver_id = p.subject
     if not chat_limiter.allow(driver_id):
         raise HTTPException(status_code=429, detail="too many messages, please wait a moment")
     conn = db.connect()
     try:
-        return service.handle_chat(conn, llm, driver_id, body.message, clock.now(), body.external_message_id)
+        return service.handle_chat(conn, llm, driver_id, body.message, clock.now(), body.external_message_id, session_id=p.session)
     finally:
         conn.close()
 
@@ -274,6 +296,13 @@ def warehouse_reject(body: RejectIn, appointment_id: str = Path(pattern=ID_RE), 
 # ---- operations ------------------------------------------------------------------------------------------------------------------
 class ResolveIn(BaseModel):
     note: str = Field(min_length=1, max_length=300)
+
+
+@app.post("/ops/reconcile")
+def ops_reconcile(_: auth.Principal = Depends(require("ops"))):
+    """Run the bad-data sweep now (manual trigger, ops only): release lapsed pending requests, reject unusable ones, flag confirmed appointments that cannot work and
+    propose replacements for warehouse approval. Idempotent. Returns what it did."""
+    return {"actions": _conn_call(reconcile.run_all, clock.now())}
 
 
 @app.get("/ops/handoffs")

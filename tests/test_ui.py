@@ -44,7 +44,7 @@ def test_the_ui_only_calls_routes_that_exist(client):
     assert {"/chat", "/auth/login", "/auth/operator-login", "/warehouse/requests", "/ops/handoffs"} <= paths
     for p in paths:
         # every route answers (401/403/422 are fine: it exists); a 404 or 405 means the UI points at nothing
-        r = client.post(p, json={}) if p in ("/chat", "/auth/login", "/auth/operator-login") else client.get(p.rstrip("/"))
+        r = client.post(p, json={}) if p in ("/chat", "/auth/login", "/auth/operator-login", "/ops/reconcile") else client.get(p.rstrip("/"))
         assert r.status_code not in (404, 405), p
 
 

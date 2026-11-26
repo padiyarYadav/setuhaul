@@ -9,11 +9,14 @@ from datetime import datetime
 import agent
 import capacity
 import chat_store
+import claims
+import reconcile
 import db
 import guardrails
 import status as status_mod
 import tools
 import tracing
+import trips
 import ui_state
 from llm import LLM
 
@@ -22,21 +25,17 @@ PROCESSING = "Your earlier message is still being handled. Please wait a moment.
 
 
 def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, now: datetime,
-                external_message_id: str | None = None, capture: list | None = None) -> dict:
+                external_message_id: str | None = None, capture: list | None = None, session_id: str | None = None) -> dict:
     """`capture`, when given, receives the full tool trace of this turn (for the evaluation harness; the HTTP layer never passes it)."""
+    trip_id = trips.trip_for_message(conn, driver_id, text) if session_id else None   # one conversation per (session, trip); no session = the legacy per-driver thread
     state, thread_id, ref = chat_store.claim_driver_message(conn, driver_id, text, external_message_id, now,
-                                                         stale_reply=agent.FALLBACK)
+                                                         stale_reply=agent.FALLBACK, session_id=session_id, trip_id=trip_id)
     if state == "duplicate":   # a replayed message never reaches the model or the tools a second time
         return {"thread_id": thread_id, "status": "duplicate" if ref else "processing", "reply": ref or PROCESSING, "tools": []}
     try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 5 minutes, unconfirmed requests after 30)
         capacity.expire_holds(conn, now)
-        for appt_id, ship_id in capacity.expire_pending(conn, now):   # a lapsed request is told to its driver (a notice shown at their next message)
-            drv = conn.execute("SELECT driver_id FROM shipments WHERE shipment_id=?", (ship_id,)).fetchone()
-            slot = conn.execute("SELECT d.dock_code, s.slot_start_ts FROM appointments a JOIN appointment_slots s ON s.slot_id=a.slot_id "
-                                "JOIN docks d ON d.dock_id=s.dock_id WHERE a.appointment_id=?", (appt_id,)).fetchone()
-            if drv and slot:
-                chat_store.notify(conn, drv["driver_id"], f"Your request for Dock {slot['dock_code']} at {slot['slot_start_ts'][11:16]} was not confirmed by the "
-                                                         "warehouse in time and has lapsed. Ask for new options if you still need a slot.", now, "SYSTEM")
+        reconcile.release_lapsed(conn, now)         # rule a): lapsed pending requests, the supplied one too, and the driver is told
+        reconcile.maybe_run_checks(conn, now)       # rules b) and c): unusable pending requests, confirmed appointments that cannot work (throttled)
     except Exception as e:  # noqa: BLE001 - a failed sweep must never block a driver's turn
         log.error("expiry sweep failed: %s", type(e).__name__)
     shown_notices = [n["id"] for n in chat_store.unread_notices(conn, driver_id)]   # told to the driver in THIS reply (case state), then marked read
@@ -62,6 +61,18 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
         if "error" in res:
             log.error("escalation after a failed turn also failed: %s", res["error"])
+    if status == "ok" and reply is not None and reply_text != agent.FALLBACK:   # the fixed fallback is written by the system after it escalated
+        # claim versus action: the reply may not say something happened unless a tool succeeded (or the records already say so)
+        try:
+            bad = claims.unsupported(reply_text, reply.tool_trace, conn, driver_id, now, thread_id)
+        except sqlite3.Error as e:
+            bad = []
+            log.error("claim check failed: %s", type(e).__name__)
+        if bad:
+            chat_store.system_log(conn, thread_id, "claim_blocked", {"claims": bad, "message_id": ref}, now)
+            what = {"held": "hold a slot", "booked": "book or confirm it (only the warehouse can confirm)", "requested": "send the request to the warehouse", "recorded": "record that",
+                    "escalated": "hand your case over", "done": "complete that"}
+            reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
     if status == "ok" and guardrails.promises_commercial_outcome(reply_text):
         # the model promised or waived money: only a person may. The driver gets the safe sentence instead, and the case reaches operations as a penalty dispute.
         args = {"shipment_id": (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0], "reason_code": "PENALTY_DISPUTE",

@@ -42,3 +42,12 @@ Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see th
 | integrity | evidence/integrity/01-concurrency-proof.txt | 8 drivers, one slot, through /chat, 30 repeats: one winner, no 500; the flaky first version and its cause | written; screenshot pending |
 | metrics | evidence/metrics.md (`python scripts/metrics_from_db.py --db ...`) | the judged measures computed from the database alone | written (small sample, stated) |
 | guardrails | evidence/guardrails/01-adversarial-before-after.md (`python scripts/guardrail_demo.py`) | four attacks: landed with the guard switched off, blocked with it on | written; screenshot pending |
+
+## Added on feat/class-guidance-nov24 (2026-11-26/27)
+| Area | File | What it shows | Status |
+|---|---|---|---|
+| evals | evidence/evals/01-unnecessary-scheduling-rate.md | deterministic metric: 0.75 with the gate off, 0.0 with it on (5 conversations) | written; screenshot pending |
+| evals | evidence/evals/02-real-model-run-and-judge.md | the same 5 conversations with the real model (15,277 tokens) and the LLM judge: 0.0 unnecessary, judge agrees 5/5 | written; screenshot pending |
+| edge cases | evidence/edge-cases/01-edge-cases-before-after.md (`python scripts/scenario_run.py --edge-only`) | APT1013A released, APT1014A rejected with a reason code and a compatible slot offered, APT1005 flagged and never changed, replacement proposed for approval | written; screenshot of the terminal pending |
+| integrity | evidence/integrity/02-concurrency-with-edge-cases.txt | 8 drivers one slot, sweep off and on, 30 repeats | written; screenshot pending |
+| audit | audit/findings.md (item 6 section), evidence/01-data-audit/14-bad-data-class-guidance.txt | the real bad-data findings before any fix | written |

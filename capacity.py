@@ -332,19 +332,19 @@ def warehouse_reject(conn: sqlite3.Connection, appointment_id: str, now: datetim
     return _run(conn, txn)
 
 
-def expire_pending(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, str]]:
-    """Cancel driver-chat appointments the warehouse never confirmed within PENDING_TTL. The shipment's old appointment
+def expire_pending(conn: sqlite3.Connection, now: datetime, include_seeded: bool = False) -> list[tuple[str, str]]:
+    """Cancel pending requests the warehouse never confirmed within PENDING_TTL. The shipment's old appointment
     (if any) is untouched. Returns (appointment_id, shipment_id) pairs so the driver can be told the option disappeared.
-    Only appointments created through a hold (linked from slot_holds) are touched: the seeded pending rows
-    (APT1013A, APT1014A) are the client's data and are not modified."""
+    By default only appointments created through a hold (linked from slot_holds) are touched. With include_seeded=True (the runtime sweep, class guidance item 6a)
+    the supplied pending rows that lapsed (APT1013A) are released too, by the same 30-minute rule: a lapsed request that still occupies a slot is bad data.
+    The work copy changes; the supplied database file never does."""
     now = sc._aware(now, "now")
     sc._need_rows(conn)
     out: list[tuple[str, str]] = []
 
     def txn() -> Result:
-        rows = conn.execute("SELECT appointment_id, shipment_id, booked_at FROM appointments "
-                            "WHERE appointment_status='PENDING_CONFIRMATION' AND appointment_id IN "
-                            "(SELECT appointment_id FROM slot_holds WHERE appointment_id IS NOT NULL)").fetchall()
+        rows = conn.execute("SELECT appointment_id, shipment_id, booked_at FROM appointments WHERE appointment_status='PENDING_CONFIRMATION' AND booked_at IS NOT NULL "
+                            + ("" if include_seeded else "AND appointment_id IN (SELECT appointment_id FROM slot_holds WHERE appointment_id IS NOT NULL)")).fetchall()
         for r in rows:
             if sc._dt(r["booked_at"]) + PENDING_TTL <= now:
                 conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0, cancelled_at=?, "
@@ -355,3 +355,25 @@ def expire_pending(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, s
 
     _run(conn, txn)
     return out
+
+
+def system_reject_pending(conn: sqlite3.Connection, appointment_id: str, now: datetime, reason_code: str, detail: str = "") -> Result:
+    """The SYSTEM (not the warehouse) rejects a pending request that can never work on its dock (overweight, wrong dock type, blocked or broken): the status is
+    REJECTED with a reason code, the slot is freed, the shipment's existing appointment (if any) is untouched. Idempotent. Takes no identity: internal use by reconcile.py."""
+    now = sc._aware(now, "now")
+    sc._need_rows(conn)
+    note = " ".join(detail.split())[:100]
+
+    def txn() -> Result:
+        a = conn.execute("SELECT * FROM appointments WHERE appointment_id=?", (appointment_id,)).fetchone()
+        if a is None:
+            return _fail(NOT_FOUND, "unknown appointment")
+        if a["appointment_status"] == "REJECTED":
+            return Result(True, "REJECTED", replayed=True, appointment_id=appointment_id)
+        if a["appointment_status"] != "PENDING_CONFIRMATION":
+            return _fail(NOT_PENDING, f"appointment is {a['appointment_status']}", appointment_id=appointment_id)
+        conn.execute("UPDATE appointments SET appointment_status='REJECTED', is_current=0, cancelled_at=?, cancellation_reason=?, updated_at=? WHERE appointment_id=?",
+                     (_iso(now), f"SYSTEM_REJECTED_{reason_code}: {note}".strip(), _iso(now), appointment_id))
+        return Result(True, "REJECTED", appointment_id=appointment_id, slot_ids=(a["slot_id"],))
+
+    return _run(conn, txn)
