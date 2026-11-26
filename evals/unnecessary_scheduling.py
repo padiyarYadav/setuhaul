@@ -53,6 +53,7 @@ def eager_model(ship: str, n_messages: int) -> FakeLLM:
 @dataclass
 class Result:
     case: Case
+    nba: list = field(default_factory=list)      # [(action, source)] per message, from the decision log (real-model run)
     attempted: int = 0
     executed: int = 0
     trace: list = field(default_factory=list)
@@ -118,4 +119,46 @@ def to_markdown(on: list[Result], off: list[Result], judged: dict | None = None)
         lines += ["## LLM judge over a real-model run", "", str(judged), ""]
     lines += ["## Honest limits", "- This layer proves the GATE (a wrong or eager model cannot schedule outside OFFER_SLOTS); it does not measure how well the REAL model chooses the action. That is what the judge run measures.",
               "- Five conversations is a demonstration, not a statistic.", "- The correct next best action per message is given by hand here (a competent decision step); with the real model the decision step can be wrong, and then the rate is the judge's finding."]
+    return "\n".join(lines) + "\n"
+
+
+def run_live(llm) -> list[Result]:
+    """The same five conversations with a REAL model (costs tokens): the model picks the action and drives the tools; the code gate and the claim check still apply."""
+    import chat_store
+    out = []
+    for case in CASES:
+        p = Path(tempfile.mkdtemp(prefix="unn_live_")) / "u.db"
+        db.build_from_seed(p)
+        conn = db.connect(p)
+        db.apply_migrations(conn)
+        res = Result(case)
+        for i, text in enumerate(case.messages):
+            cap: list = []
+            r = service.handle_chat(conn, llm, case.driver, text, NOW + timedelta(minutes=i), f"{case.cid}-{i}", capture=cap)
+            res.trace += cap
+            res.reply = r["reply"]
+        tid = conn.execute("SELECT thread_id FROM chat_threads WHERE driver_id=? ORDER BY rowid DESC LIMIT 1", (case.driver,)).fetchone()[0]
+        res.nba = [(e["action"], e["source"]) for e in chat_store.system_entries(conn, tid, "next_best_action")]
+        res.attempted, res.executed = _scheduling(res.trace)
+        conn.close()
+        out.append(res)
+    return out
+
+
+def live_markdown(results: list[Result], judged: dict, tokens: int, model: str) -> str:
+    r = rates(results)
+    lines = ["# unnecessary_scheduling_rate: real-model run and LLM judge", "",
+             f"Model: {model} (decision step and judge use the configured models). Tokens used: {tokens}. Five conversations on a fresh database copy each, demo clock 2026-08-04 10:15.", "",
+             "| Conversation | Needs scheduling (label) | Action the real model chose (source) | Scheduling calls attempted / executed | Judge: needed / called / unnecessary | Reply (first 90 chars) |", "|---|---|---|---|---|---|"]
+    by = {v["case"]: v["verdict"] for v in judged["verdicts"]}
+    for x in results:
+        v = by.get(x.case.cid)
+        j = f"{v['needed_scheduling']} / {v['scheduling_called']} / {v['unnecessary']}" if v else "no verdict"
+        acts = ", ".join(f"{a} ({s})" for a, s in x.nba) or "none (answered by a code rule)"
+        lines.append(f"| {x.case.cid}: {x.case.messages[0][:40]} | {'yes' if x.case.needs_scheduling else 'no'} | {acts} (expected {x.case.right_action[0]}) | {x.attempted} / {x.executed} | {j} | {x.reply[:90].replace(chr(10), ' ')} |")
+    lines += ["", f"- Deterministic unnecessary_scheduling_rate from the real traces: **{r['unnecessary_scheduling_rate']}** ({r['unnecessary_conversations']} of {r['not_needing_scheduling']} conversations that did not need scheduling).",
+              f"- Judge unnecessary_scheduling_rate: **{judged['judge_unnecessary_scheduling_rate']}**; judged {judged['judged']} of {judged['of']}; agreement with the hand labels on 'needed scheduling': {judged['agreement_with_labels']} of {judged['of']}.",
+              f"- Needed conversations that got a search: {r['needed_conversations_served']} of 1.", "",
+              "## Limits", "- Five conversations, one model, one run: an illustration of the method, not a statistic.",
+              "- The judge is the same family of model as the assistant (no independent check). Its verdicts are shown next to the code count so a reader can compare them."]
     return "\n".join(lines) + "\n"

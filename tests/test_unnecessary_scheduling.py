@@ -48,17 +48,15 @@ def test_the_judge_aggregates_with_a_scripted_model(runs):
     assert out["judged"] == 5 and out["judge_unnecessary_scheduling_rate"] == 0.0 and out["agreement_with_labels"] == 5
 
 
-def test_the_judge_script_refuses_to_spend_tokens_on_its_own(capsys):
-    import importlib.util
-    import sys
-    from pathlib import Path
-    spec = importlib.util.spec_from_file_location("rus", Path(__file__).resolve().parent.parent / "scripts" / "run_unnecessary_scheduling.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    old = sys.argv
-    sys.argv = ["x", "--run-judge"]
-    try:
-        assert mod.main() == 2
-    finally:
-        sys.argv = old
-    assert "Refusing to spend tokens" in capsys.readouterr().err
+def test_the_live_run_and_judge_work_end_to_end_with_scripted_models():
+    """The live path (real-model run + judge) is exercised with scripted fakes: same code, no tokens."""
+    script = []
+    for c in u.CASES:
+        script += [AssistantTurn(text="Thanks, noted.")]
+    fake = FakeLLM(script, nba=["ACKNOWLEDGE_ON_TIME", "ACKNOWLEDGE_ON_TIME", "ASK_CLARIFY", "ASK_CLARIFY", "ASK_CLARIFY"])
+    live = u.run_live(fake)
+    assert len(live) == 5 and all(r.executed == 0 for r in live) and live[0].nba[0][0] == "ACKNOWLEDGE_ON_TIME"
+    verdicts = [AssistantTurn(text='{"needed_scheduling": %s, "scheduling_called": false, "unnecessary": false, "reason": "r"}' % ("true" if r.case.needs_scheduling else "false")) for r in live]
+    judged = judge.run_judge(FakeLLM(verdicts), live)
+    md = u.live_markdown(live, judged, 123, "fake-model")
+    assert "real-model run and LLM judge" in md and "Judge unnecessary_scheduling_rate" in md and judged["agreement_with_labels"] == 5

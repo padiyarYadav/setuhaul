@@ -62,6 +62,12 @@ def main() -> int:
             r = show("/chat 4 (driver asks for news)", c.post("/chat", json={"message": "any news?", "external_message_id": "smoke-3"}, headers=drv))
             print(f"      assistant: {r.json().get('reply', '')[:260]}")
         print("role check: driver token on the warehouse endpoint ->", c.get("/warehouse/requests", headers=drv).status_code, "(expect 403)")
+        # the structured next-best-action decisions of each turn (action and where it came from: model, rule:..., guarded:..., fallback)
+        dbc = db.connect()
+        print("next best action per turn:")
+        for (txt,) in dbc.execute("SELECT message_text FROM chat_messages WHERE message_text LIKE 'next_best_action:%' ORDER BY rowid"):
+            print("      ", txt[len("next_best_action:"):].strip()[:120])
+        dbc.close()
         llm = api.get_llm()
         print(f"tokens used: {llm.tokens_used}")
     tmp.cleanup()

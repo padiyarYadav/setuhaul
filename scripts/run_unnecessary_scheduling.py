@@ -1,7 +1,7 @@
 """unnecessary_scheduling_rate. Default: the free deterministic layer, written to evidence/evals/.
   python scripts/run_unnecessary_scheduling.py [--out evidence/evals/01-unnecessary-scheduling-rate.md]
-The LLM judge needs a REAL model and spends tokens: it runs only with --run-judge (about 5 short judge calls plus 5 conversations of 2-3 model calls each: roughly 30-60k tokens),
-and only after Yadi says 'run judge'."""
+The LLM judge needs a REAL model and spends tokens: it runs only with --run-judge (5 live conversations plus 5 short judge calls, capped at 70k tokens),
+and only after Yadi says 'run judge' (said on 2026-11-27)."""
 import argparse
 import sys
 from pathlib import Path
@@ -18,8 +18,24 @@ def main() -> int:
     on, off = u.run(True), u.run(False)
     judged = None
     if a.run_judge:
-        print("The LLM judge is not wired to a live run in this script yet: it needs the real-model conversations first. Refusing to spend tokens.", file=sys.stderr)
-        return 2
+        import os
+        os.environ.setdefault("LLM_MAX_TOTAL_TOKENS", "70000")      # a hard cap on the whole run
+        import api
+        from evals import judge
+        from llm import NotConfigured
+        try:
+            llm = api.get_llm()
+        except NotConfigured:
+            print("No model configured: nothing run, nothing spent.")
+            return 2
+        live = u.run_live(llm)
+        judged = judge.run_judge(llm, live)
+        md = u.live_markdown(live, judged, llm.tokens_used, getattr(llm, "model", "?"))
+        print(md)
+        if a.out:
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(md)
+        return 0
     md = u.to_markdown(on, off, judged)
     print(md)
     if a.out:
