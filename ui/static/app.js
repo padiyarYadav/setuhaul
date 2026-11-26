@@ -76,7 +76,7 @@ function showLogin(msg, kind) {
   var box = h("div", { class: "login" });
   function draw() {
     box.textContent = "";
-    var tabs = h("div", { class: "tabs", role: "tablist" }, ["driver", "warehouse", "ops"].map(function (t) {
+    var tabs = h("div", { class: "tabs", role: "tablist" }, ["driver", "staff"].map(function (t) {
       return h("button", { class: "tab" + (t === tab ? " on" : ""), role: "tab", onclick: function () { tab = t; msg = null; draw(); } }, t[0].toUpperCase() + t.slice(1));
     }));
     var err = h("div", { class: "err hidden", role: "alert" });
@@ -85,7 +85,8 @@ function showLogin(msg, kind) {
       h("div", {}, h("label", { for: "cd" }, "6-digit code"), h("input", { id: "cd", inputmode: "numeric", maxlength: 6, minlength: 6, required: true, autocomplete: "one-time-code" })),
       h("button", { class: "btn ghost", type: "button", id: "sendcode", onclick: sendCode }, "Send code"),
       h("p", { class: "muted small", id: "codehint" }, "We text a 6-digit code to the number on file."));
-    else form.append(h("div", {}, h("label", { for: "sec" }, "Access secret"), h("input", { id: "sec", type: "password", required: true, autocomplete: "current-password" })));
+    else form.append(h("div", {}, h("label", { for: "un" }, "Username"), h("input", { id: "un", required: true, autocomplete: "username", maxlength: 40 })),
+      h("div", {}, h("label", { for: "sec" }, "Password"), h("input", { id: "sec", type: "password", required: true, autocomplete: "current-password" })));
     var btn = h("button", { class: "btn primary", type: "submit" }, "Sign in");
     form.append(btn);
     box.append(h("div", { class: "row" }, h("span", { class: "logo" }, "S"), h("h1", {}, "SetuHaul Exceptions")), tabs, err, form, footer());
@@ -105,7 +106,7 @@ function showLogin(msg, kind) {
       e.preventDefault(); btn.disabled = true;
       var p = tab === "driver"
         ? api("POST", "/auth/login", { phone: document.getElementById("ph").value, code: document.getElementById("cd").value })
-        : api("POST", "/auth/operator-login", { role: tab, secret: document.getElementById("sec").value });
+        : api("POST", "/auth/staff-login", { username: document.getElementById("un").value, password: document.getElementById("sec").value });
       p.then(function (r) {
         btn.disabled = false;
         if (r.status === 200) { S.token = r.body.token; S.role = r.body.role; store("tok", S.token); store("role", S.role); route(); return; }
@@ -116,7 +117,7 @@ function showLogin(msg, kind) {
   }
   draw(); mount(box);
 }
-function route() { if (S.role === "driver") showChat(); else if (S.role === "warehouse") showWarehouse(); else if (S.role === "ops") showOps("handoffs"); else showLogin(); }
+function route() { if (S.role === "driver") showChat(); else if (S.role === "warehouse") showWarehouse(); else if (S.role === "ops" || S.role === "admin") showOps("handoffs"); else showLogin(); }
 
 // ---------------------------------------------------------------- driver chat
 function showChat() {
@@ -214,7 +215,7 @@ function showChat() {
 // ---------------------------------------------------------------- warehouse queue
 var REASONS = { SLOT_PASSED: "That slot has already passed.", NOT_PENDING: "Already handled.", NOT_FOUND: "That request no longer exists.", SLOT_TAKEN: "The slot is no longer free." };
 function showWarehouse() {
-  var canAct = S.role === "warehouse";
+  var canAct = S.role === "warehouse" || S.role === "admin";
   var body = h("div", {}), count = h("span", { class: "badge b-MEDIUM" });
   var stale = h("span", { class: "muted small" });
   function load() {
@@ -251,8 +252,8 @@ function showWarehouse() {
     });
   }
   var extra = [h("span", { class: "dot", title: "Auto-refresh" }), h("span", { class: "muted small" }, "Auto-refresh 15s"), stale, h("button", { class: "btn ghost sm", onclick: function () { load(); toast("Refreshed at " + nowIst()); } }, "Refresh")];
-  var nav = S.role === "ops" ? opsTabs("warehouse") : null;
-  mount(h("div", {}, topbar("Role: " + (S.role === "ops" ? "Ops (read-only)" : "Warehouse"), extra), h("main", { class: "wide col", style: "gap:16px" }, nav,
+  var nav = (S.role === "ops" || S.role === "admin") ? opsTabs("warehouse") : null;
+  mount(h("div", {}, topbar("Role: " + (S.role === "ops" ? "Ops (read-only)" : S.role === "admin" ? "Admin" : "Warehouse"), extra), h("main", { class: "wide col", style: "gap:16px" }, nav,
     h("div", { class: "row between" }, h("div", {}, h("h2", {}, "Warehouse dock requests"), h("p", { class: "muted small", style: "margin:0" }, "All times 24h IST (Asia/Kolkata). Confirm or reject before expiry.")), count), body), footer()));
   load(); every(15000, load);
 }

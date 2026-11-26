@@ -1,6 +1,6 @@
 """HTTP surface. Identity comes ONLY from a verified Authorization token; every endpoint states which ROLE it accepts.
 
-  public:     GET /health, POST /auth/login (driver: phone + time-limited code), POST /auth/operator-login (warehouse or ops: shared secret)
+  public:     GET /health, POST /auth/login (driver: phone + time-limited code), POST /auth/staff-login (warehouse, ops or admin: username + password; admin passes every role check)
   driver:     POST /chat
   warehouse:  GET /warehouse/requests (also ops), POST /warehouse/requests/{id}/confirm, POST /warehouse/requests/{id}/reject
   ops:        GET /ops/handoffs, GET /ops/handoffs/{id}, POST /ops/handoffs/{id}/resolve
@@ -52,12 +52,13 @@ login_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_
 phone_failures = ratelimit.FailureLimiter(max_failures=20, window_s=900, lockout_s=900)    # per phone, from anywhere
 ip_failures = ratelimit.FailureLimiter(max_failures=30, window_s=900, lockout_s=900)       # per address (many phones)
 operator_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_s=900)  # operator login, per address
+staff_user_failures = ratelimit.FailureLimiter(max_failures=20, window_s=900, lockout_s=900)  # staff login, per username from anywhere (a stranger cannot lock the real user out with 5 guesses)
 code_limiter = ratelimit.Limiter(limit=5, window_s=60)                        # simulated-SMS code requests per address per minute
 code_phone_limiter = ratelimit.Limiter(limit=5, window_s=60)                  # ... and per phone per minute
 
 
 def reset_limits() -> None:
-    for lim in (position_limiter, chat_limiter, code_limiter, code_phone_limiter, login_failures, phone_failures, ip_failures, operator_failures):
+    for lim in (position_limiter, chat_limiter, code_limiter, code_phone_limiter, login_failures, phone_failures, ip_failures, operator_failures, staff_user_failures):
         lim.reset()
 
 
@@ -164,7 +165,7 @@ def require(*roles: str):
     """Dependency: the caller must hold one of `roles` (warehouse, ops). A driver token or a missing/invalid token never gets in."""
     def dep(authorization: str | None = Header(default=None)) -> auth.Principal:
         p = _principal(authorization)
-        if p.role not in roles:
+        if p.role not in roles and p.role != "admin":   # admin sits above warehouse and ops; a driver can never be admin
             raise HTTPException(status_code=403, detail="forbidden")
         return p
     return dep
@@ -252,6 +253,29 @@ def login(body: LoginIn, request: Request):
         raise HTTPException(status_code=403, detail=NO_TRIP)
     sid = secrets.token_hex(6)                           # a new conversation key at every login: one conversation per (session, trip)
     return {"token": auth.issue_token(driver_id, secret, int(time.time()), 8 * 3600, session_id=sid), "expires_in": 8 * 3600, "role": "driver"}
+
+
+class StaffLoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/auth/staff-login")
+def staff_login(body: StaffLoginIn, request: Request):
+    """Warehouse, ops or admin login: username and password. Accounts come from STAFF_ACCOUNTS (server environment only, salted scrypt hashes, see
+    scripts/make_staff_user.py); no accounts configured means nobody can log in. One generic 401; lockouts: 5 failures per address, 20 per username."""
+    secret = _secret()
+    ip, user = _client_key(request), f"user:{body.username}"
+    if operator_failures.locked(ip) or staff_user_failures.locked(user):
+        raise HTTPException(status_code=429, detail="too many attempts, try again later")
+    role = auth.check_staff(auth.parse_accounts(os.environ.get("STAFF_ACCOUNTS", "")), body.username, body.password)
+    if not role:
+        operator_failures.fail(ip)
+        staff_user_failures.fail(user)
+        raise HTTPException(status_code=401, detail="invalid credentials")
+    operator_failures.succeed(ip)
+    staff_user_failures.succeed(user)
+    return {"token": auth.issue_role_token(role, body.username, secret, int(time.time())), "expires_in": 8 * 3600, "role": role, "username": body.username}
 
 
 @app.post("/auth/operator-login")

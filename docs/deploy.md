@@ -22,9 +22,19 @@ crontab -e
 */2 * * * * /home/ubuntu/setuhaul/deploy/server_update.sh >> /home/ubuntu/deploy.log 2>&1
 15 3 * * * /home/ubuntu/setuhaul/deploy/backup_db.sh >> /home/ubuntu/backup.log 2>&1
 ```
-`deploy/.env` variable NAMES (values only on the server): `AUTH_SECRET`, `WAREHOUSE_SECRET`, `OPS_SECRET` (all different, 16+ characters, `openssl rand -hex 24`), optional `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_NBA_MODEL`, `LLM_MAX_TOTAL_TOKENS`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `SETUHAUL_DEMO_START`, `SETUHAUL_DOMAIN` (defaults to `54-79-94-55.sslip.io`), `SETUHAUL_IMAGE` (rollback only, below). `SETUHAUL_ENV=prod` and `SETUHAUL_RECONCILE=off` are fixed in `docker-compose.prod.yml` (prod refuses to start without a valid `SETUHAUL_DEMO_START`; the bad-data sweep is the ops screen button).
+`deploy/.env` variable NAMES (values only on the server): `AUTH_SECRET` (16+ characters, `openssl rand -hex 24`: signs every login token), `STAFF_ACCOUNTS` (the warehouse / ops / admin logins, below), optional `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_NBA_MODEL`, `LLM_MAX_TOTAL_TOKENS`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `SETUHAUL_DEMO_START`, `SETUHAUL_DOMAIN` (defaults to `54-79-94-55.sslip.io`), `SETUHAUL_IMAGE` (rollback only, below). `SETUHAUL_ENV=prod` and `SETUHAUL_RECONCILE=off` are fixed in `docker-compose.prod.yml` (prod refuses to start without a valid `SETUHAUL_DEMO_START`; the bad-data sweep is the ops screen button).
 **GHCR package visibility:** a package pushed by Actions is PRIVATE by default and linked to the repository, so the server needs the one-time `docker login` above. (Making it public removes the login but publishes the image; do not, the repository is private course material.) If the pull ever says "denied", the token expired or lacks `read:packages`: `server_update.sh` then logs `PULL FAILED` and the running version stays up.
 **Ports:** the security group needs 80 and 443 open to the internet (certificate and site) and 22 from your IP only.
+
+### Staff logins (warehouse, ops, admin)
+The Staff tab takes a username and password. `admin` can use every screen and action; `ops` handles hand-offs, fleet and sweeps (read-only on warehouse); `warehouse` confirms and rejects. Make one entry per person ON THE SERVER (the password is typed, not echoed, and only a salted hash is printed), then paste the entries, comma-separated, as `STAFF_ACCOUNTS=` in `deploy/.env` and run `./server_update.sh`:
+```
+cd ~/setuhaul/deploy
+docker compose -f docker-compose.prod.yml run --rm --no-deps -it app python scripts/make_staff_user.py admin admin
+docker compose -f docker-compose.prod.yml run --rm --no-deps -it app python scripts/make_staff_user.py ops1 ops
+docker compose -f docker-compose.prod.yml run --rm --no-deps -it app python scripts/make_staff_user.py wh1 warehouse
+```
+No `STAFF_ACCOUNTS` means nobody can log in as staff. `WAREHOUSE_SECRET` / `OPS_SECRET` are legacy and unused (leave them out of `.env`). Rotate a password by making a new entry and replacing the old one. The `.env` hashes are not secrets you can reverse, but keep the file `chmod 600` anyway.
 
 ### Day to day
 - **Redeploy by hand right now:** `cd ~/setuhaul/deploy && ./server_update.sh` (or `docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d`). Watch: `tail -f ~/deploy.log`. The database volume is kept.
@@ -97,7 +107,7 @@ cd setuhaul && git config core.sshCommand "ssh -i ~/.ssh/setuhaul_deploy -o Iden
 ```
 cd ~/setuhaul/deploy
 umask 077
-{ echo "SETUHAUL_DOMAIN=<your name from step 1.7>"; for v in AUTH_SECRET WAREHOUSE_SECRET OPS_SECRET; do echo "$v=$(openssl rand -hex 24)"; done; } > .env
+{ echo "SETUHAUL_DOMAIN=<your name from step 1.7>"; echo "AUTH_SECRET=$(openssl rand -hex 24)"; } > .env     # then add STAFF_ACCOUNTS (see "Staff logins")
 nano .env     # optional: add OPENROUTER_API_KEY=..., OPENROUTER_MODEL=..., OPENROUTER_NBA_MODEL=...  (one per line)
 chmod 600 .env
 ```
@@ -117,7 +127,7 @@ Open `https://<your name>/app`. If the browser says the connection is not secure
 cd ~/setuhaul
 docker compose -f deploy/docker-compose.yml exec app python scripts/issue_token.py --otp DRV012      # the 6-digit code, valid about 5 to 10 minutes
 docker compose -f deploy/docker-compose.yml exec app python -c "import db;print(db.connect().execute(\"select phone from drivers where driver_id='DRV012'\").fetchone()[0])"
-grep -E '^(WAREHOUSE|OPS)_SECRET' deploy/.env                   # the warehouse and ops access secrets (look at them on the server; do not paste them anywhere)
+# staff (warehouse / ops / admin) log in on the Staff tab with the username and password you chose in "Staff logins"; passwords are never stored, only hashes
 ```
 Driver login: that phone and that code. Warehouse and ops tabs: their secret. Drivers for the walkthrough are listed in `docs/demo-script.md`.
 

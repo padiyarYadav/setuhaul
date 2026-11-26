@@ -35,7 +35,7 @@ def test_role_tokens_roundtrip_and_are_not_interchangeable_with_driver_tokens():
     for bad in ("", "v2", "v2.admin.x.9999999999.00", "v2.ops.x.nope.00", "v3.ops.x.9999999999.00", "v2.ops.x.9999999999.éé", "v1.DRV1.99999999999"):
         assert auth.verify_principal(bad, SECRET, 1030) is None
     with pytest.raises(ValueError):
-        auth.issue_role_token("admin", "x", SECRET, 1000)                               # only warehouse and ops exist
+        auth.issue_role_token("superuser", "x", SECRET, 1000)                               # only warehouse and ops exist
 
 
 def test_one_time_code_windows_and_isolation():
