@@ -42,8 +42,9 @@ def _slot_text(conn, slot_id: str) -> str:
 
 def _ctx(conn: sqlite3.Connection, ship: str, now: datetime, tag: str) -> tools.ToolContext:
     drv = conn.execute("SELECT driver_id FROM shipments WHERE shipment_id=?", (ship,)).fetchone()[0]
-    live = conn.execute(f"SELECT thread_id FROM chat_threads WHERE driver_id=? AND thread_status IN ({','.join('?' * len(chat_store.LIVE))}) ORDER BY opened_at DESC, rowid DESC LIMIT 1",
-                        (drv, *chat_store.LIVE)).fetchone()      # the thread the driver is talking in (any session), so 'option 1' resolves there
+    live = conn.execute(f"SELECT thread_id FROM chat_threads WHERE driver_id=? AND thread_status IN ({','.join('?' * len(chat_store.LIVE))}) "
+                        "ORDER BY (shipment_id IS ?) DESC, opened_at DESC, rowid DESC LIMIT 1",
+                        (drv, *chat_store.LIVE, ship)).fetchone()      # this trip's thread first, else the newest: where the driver is talking, so 'option 1' resolves there
     tid = live["thread_id"] if live else chat_store.open_thread(conn, drv, now)
     return tools.ToolContext(conn=conn, driver_id=drv, now=now, thread_id=tid, message_id=f"reconcile-{tag}", turn_key=f"reconcile-{tag}", user_text="")
 

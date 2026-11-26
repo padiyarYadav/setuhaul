@@ -185,3 +185,76 @@ def test_ordinals_in_other_sentences_do_not_force_scheduling(conn, text):
         tc("list_options", 2, shipment_id="SHP1012"))), AssistantTurn(text="Options.")], mid="p1")
     _, fake = run(conn, "DRV012", text, [AssistantTurn(text="ok")], ["ASK_CLARIFY"], mid="p2", minutes=1)
     assert len(fake.nba_calls) == 1                                                                   # the model decides: no code rule fired
+
+
+# ---- second reviewer pass ----------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("reply", ["Dock D3 is held for you until 18:05.", "Dock D3 is booked for you after 7.", "Your slot is confirmed when you arrive.", "Your slot is booked, anything else?"])
+def test_natural_phrasings_with_until_after_when_or_a_trailing_question_are_still_claims(conn, reply):
+    assert claims.unsupported(reply, [], conn, "DRV012", NOW)
+
+
+@pytest.mark.parametrize("reply", ["Once the warehouse approves, it will be confirmed.", "Nothing is booked until the warehouse confirms.", "Is your slot booked?", "Would you like me to hold Dock D3?"])
+def test_conditions_and_real_questions_are_not_claims(conn, reply):
+    assert claims.unsupported(reply, [], conn, "DRV012", NOW) == []
+
+
+def test_a_claim_about_one_shipment_is_not_supported_by_another(conn):
+    import chat_store
+    from datetime import timedelta
+    t = chat_store.open_thread(conn, "DRV007", NOW)
+    conn.execute("UPDATE chat_threads SET shipment_id='SHP1016' WHERE thread_id=?", (t,))
+    conn.execute("INSERT INTO slot_holds(hold_id,slot_id,shipment_id,driver_id,hold_status,idempotency_key,created_at,hold_expires_at,updated_at) "
+                 "SELECT 'HLD-X', slot_id, 'SHP1007', 'DRV007', 'HELD', 'k', ?, ?, ? FROM appointment_slots LIMIT 1", (NOW.isoformat(), (NOW + timedelta(minutes=5)).isoformat(), NOW.isoformat()))
+    assert claims.unsupported("Dock D2 is held for you.", [], conn, "DRV007", NOW, t) == ["held"]           # the hold is for SHP1007, the talk is about SHP1016
+
+
+@pytest.mark.parametrize("text", ['"OFFER_SLOTS"', 'not OFFER_SLOTS', '{"next_best_action": ["OFFER_SLOTS"]}'])
+def test_parse_rejects_a_json_string_or_a_negation(text):
+    assert nba.parse(text) is None
+
+
+def test_a_driver_who_only_asks_about_options_may_get_them_without_being_late(conn):
+    """The brief's L1 case (only asks for options, not late yet): a model OFFER_SLOTS is not downgraded for missing a delay. The tools stay deterministic, so this is a
+    product choice, not a capacity risk (reviewer pass 2, item 4, considered and not adopted)."""
+    out, fake = run(conn, "DRV011", "I'm not late yet. What later slots could I get today? Do not book anything.",
+                    [AssistantTurn(tool_calls=(tc("list_options", 1, shipment_id="SHP1011"),)), AssistantTurn(text="Here are some suggestions.")], ["OFFER_SLOTS"])
+    assert "list_options" in out["tools"] and holds(conn) == 0
+
+
+def test_any_cancel_with_a_live_hold_is_routed_by_code(conn):
+    run(conn, "DRV012", "About an hour late, finish by 9 pm", [AssistantTurn(tool_calls=(tc("declare_eta", 1, shipment_id="SHP1012", delay_minutes=60, delay_kind="TOTAL_DELAY", latest_finish="21:00"),
+        tc("list_options", 2, shipment_id="SHP1012"))), AssistantTurn(text="Options.")], mid="c1")
+    run(conn, "DRV012", "Option 1", [AssistantTurn(tool_calls=(tc("hold_option", 1, shipment_id="SHP1012", option_number=1),)), AssistantTurn(text="Held.")], mid="c2", minutes=1)
+    _, fake = run(conn, "DRV012", "Actually I changed my mind about that, please cancel it and let me think", [AssistantTurn(text="ok")], ["ASK_CLARIFY"], mid="c3", minutes=2)
+    assert fake.nba_calls == []
+
+
+# ---- third reviewer pass ------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("reply", ["Dock D3 is already booked by someone else, shall I look for another?", "Option 2 is taken, want another option?", "That slot is no longer available, would you like new options?"])
+def test_honest_stale_option_messages_are_not_claims(conn, reply):
+    assert claims.unsupported(reply, [], conn, "DRV012", NOW) == []
+
+
+def test_a_hand_off_without_a_shipment_supports_a_claim_only_in_its_own_thread(conn):
+    import chat_store
+    from datetime import timedelta
+    t1 = chat_store.open_thread(conn, "DRV012", NOW)
+    conn.execute("INSERT INTO driver_exceptions(exception_id,shipment_id,driver_id,thread_id,exception_type,reported_at,severity_code,exception_status,description) "
+                 "VALUES ('EXC-NULL1',NULL,'DRV012',?,'UNKNOWN',?,'HIGH','ESCALATED','[OTHER] test')", (t1, NOW.isoformat()))
+    assert claims.unsupported("I have passed your case to the operations team.", [], conn, "DRV012", NOW, t1) == []
+    assert claims.unsupported("I have passed your case to the operations team.", [], conn, "DRV012", NOW, "THR-OTHER") == ["escalated"]       # a stale one does not cover a later conversation
+
+
+def test_reconcile_offers_land_in_the_thread_of_the_same_shipment(conn):
+    import chat_store
+    import reconcile
+    conn.execute("INSERT INTO chat_threads(thread_id,driver_id,shipment_id,opened_at,thread_status,thread_intent) VALUES ('THR-T1','DRV007','SHP1016',?, 'OPEN','UNKNOWN')", (NOW.isoformat(),))
+    conn.execute("INSERT INTO chat_threads(thread_id,driver_id,shipment_id,opened_at,thread_status,thread_intent) VALUES ('THR-T2','DRV007','SHP1007',?, 'OPEN','UNKNOWN')", ((NOW + timedelta(minutes=5)).isoformat(),))
+    assert reconcile._ctx(conn, "SHP1016", NOW, "x").thread_id == "THR-T1"            # the newest thread is the other trip's: the same-trip thread still wins
+
+
+def test_the_fixed_fallback_is_never_rewritten_by_the_claim_check(conn):
+    import agent
+    forever = FakeLLM([AssistantTurn(tool_calls=(tc("get_my_shipments"),))] * (agent.MAX_STEPS + 2))
+    out = service.handle_chat(conn, forever, "DRV012", "help", NOW, "fb-1")
+    assert out["reply"] == agent.FALLBACK

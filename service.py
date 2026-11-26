@@ -61,7 +61,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
         if "error" in res:
             log.error("escalation after a failed turn also failed: %s", res["error"])
-    if status == "ok" and reply is not None:
+    if status == "ok" and reply is not None and reply_text != agent.FALLBACK:   # the fixed fallback is written by the system after it escalated
         # claim versus action: the reply may not say something happened unless a tool succeeded (or the records already say so)
         try:
             bad = claims.unsupported(reply_text, reply.tool_trace, conn, driver_id, now, thread_id)

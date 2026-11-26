@@ -11,7 +11,9 @@ import db
 
 _SENT = re.compile(r"(?<=[.!?])\s+|\n+|;")
 _CLAUSE = re.compile(r",|\bbut\b|\band\b|\bso\b", re.I)
-_NOT_A_CLAIM = re.compile(r"\b(?:not|no|never|until|unless|once|if|when|after|before|will be|would|can't|cannot|won't|may|might|should|to confirm|please|reply yes|do you want|would you like)\b", re.I)
+# negations and modals cancel a claim anywhere in the clause; 'if/once/when/after/until/before' only when they START the clause ('Once the warehouse approves...'): 'held for you until 18:05' IS a claim
+_NOT_A_CLAIM = re.compile(r"\b(?:not|no|nothing|never|unless|will be|would|can't|cannot|won't|may|might|should|to confirm|please|reply yes|do you want|would you like|someone else|another driver|taken|no longer|by another)\b|^\s*(?:if|once|when|after|until|before|as soon as)\b", re.I)
+_QUESTION_START = re.compile(r"^\s*(?:are|is|do|does|did|would|will|can|could|should|shall|have|has|what|which|when|how|why|where|who|any|anything|may)\b", re.I)
 CLAIMS = {
     "held": re.compile(r"\b(?:is|are|has been|have been|now|been) (?:now )?(?:held|reserved)\b|\bI(?:'ve| have) (?:held|reserved)\b|\bI(?:'m| am) holding\b|\bholding (?:dock|option|the)\b", re.I),
     "booked": re.compile(r"\b(?:is|are|has been|have been|now) (?:now )?(?:booked|confirmed|approved|all set|locked in|secured)\b|\bI(?:'ve| have) (?:booked|confirmed|secured|locked)\b|\byour (?:slot|appointment) is confirmed\b|\byou(?:'re| are) booked\b|\bdock \w+ is yours\b|\byou have dock\b", re.I),
@@ -33,12 +35,19 @@ def _thread_ship(conn: sqlite3.Connection, thread_id: str | None) -> str | None:
     return r[0] if r else None
 
 
-def _supported(kind: str, trace: list[dict], conn: sqlite3.Connection, driver_id: str, now, ship: str | None = None) -> bool:
+def _supported(kind: str, trace: list[dict], conn: sqlite3.Connection, driver_id: str, now, ship: str | None = None, thread_id: str | None = None) -> bool:
     scope, sp = ("AND a.shipment_id=? ", (ship,)) if ship else ("", ())
-    live_hold = conn.execute("SELECT 1 FROM slot_holds WHERE driver_id=? AND hold_status='HELD' AND hold_expires_at>?", (driver_id, db.iso(now))).fetchone() is not None
+    if not ship:   # no shipment bound to the conversation yet: only a driver with exactly ONE trip can be matched to it
+        import trips
+        t = trips.active_trip_ids(conn, driver_id)
+        ship, scope, sp = (t[0], "AND a.shipment_id=? ", (t[0],)) if len(t) == 1 else (None, "AND 0 ", ())
+    hs, hp = ("AND shipment_id=? ", (ship,)) if ship else ("AND 0 ", ())
+    live_hold = conn.execute("SELECT 1 FROM slot_holds WHERE driver_id=? AND hold_status='HELD' AND hold_expires_at>? " + hs, (driver_id, db.iso(now), *hp)).fetchone() is not None
     pending = conn.execute("SELECT 1 FROM appointments a JOIN shipments s ON s.shipment_id=a.shipment_id WHERE s.driver_id=? " + scope + "AND a.appointment_status='PENDING_CONFIRMATION' AND a.is_current=1", (driver_id, *sp)).fetchone() is not None
     confirmed = conn.execute("SELECT 1 FROM appointments a JOIN shipments s ON s.shipment_id=a.shipment_id WHERE s.driver_id=? " + scope + "AND a.appointment_status IN ('CONFIRMED','IN_PROGRESS','COMPLETED') AND a.is_current=1", (driver_id, *sp)).fetchone() is not None
-    escalated = conn.execute("SELECT 1 FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED'", (driver_id,)).fetchone() is not None
+    # a hand-off for THIS shipment supports the claim; a hand-off with no shipment named (safety, step limit) supports it only in the SAME thread, so a stale one never covers a later conversation
+    escalated = conn.execute("SELECT 1 FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED' AND (" + ("shipment_id=? OR " if ship else "") + "(shipment_id IS NULL AND thread_id=?))",
+                             (driver_id, *((ship,) if ship else ()), thread_id)).fetchone() is not None
     if kind == "held":
         return _ok(trace, "hold_option") or live_hold
     if kind == "booked":
@@ -61,12 +70,13 @@ def unsupported(reply: str, trace: list[dict], conn: sqlite3.Connection, driver_
     ship = _thread_ship(conn, thread_id)
     bad = []
     for sentence in _SENT.split(reply or ""):
-        if not sentence.strip() or sentence.strip().endswith("?"):
-            continue
+        s = sentence.strip()
+        if not s or (s.endswith("?") and _QUESTION_START.match(s)):
+            continue                                      # a real question is not a claim; 'Your slot is booked, anything else?' still is
         for clause in _CLAUSE.split(sentence):
             if not clause.strip() or _NOT_A_CLAIM.search(clause):
                 continue
             for kind, pat in CLAIMS.items():
-                if pat.search(clause) and not _supported(kind, trace, conn, driver_id, now, ship) and kind not in bad:
+                if pat.search(clause) and not _supported(kind, trace, conn, driver_id, now, ship, thread_id) and kind not in bad:
                     bad.append(kind)
     return bad

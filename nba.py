@@ -40,7 +40,6 @@ NBA_PROMPT = """You choose the NEXT BEST ACTION for a truck driver's message to 
 - ANSWER_STATUS: the driver asks about their appointment, request or case.
 Do not explain."""
 
-_ACTION_RE = re.compile("|".join(ACTIONS))
 _PICK = re.compile(r"\boption\s*\d\b|\bthe (?:first|second|third|1st|2nd|3rd)(?: (?:one|option|slot))?\b|^(?:first|second|third) one\b|\bthe (?:one|slot) at\b|\bcancel (?:the |my )?(?:hold|option)\b", re.I)
 _NO = re.compile(r"^\s*(?:no|nope|nahi|not now|cancel|never mind|leave it)\b|\bcancel\b", re.I)
 _LATE_WORDS = re.compile(r"\d|\b(?:late|delay\w*|minutes?|hours?|hrs?|broke\w*|breakdown|tyre|tire|puncture|stuck|accident|jam|traffic|rain|repair\w*)\b", re.I)
@@ -76,8 +75,9 @@ def rule(ctx, user_text: str) -> tuple[str, str] | None:
         return ESCALATE, f"rule:{cls.lower()}"
     if status_mod.is_status_question(user_text):
         return ANSWER_STATUS, "rule:status"
-    if _has_live_hold(ctx.conn, ctx.driver_id, ctx.now) and len(user_text or "") <= 60 and (guardrails.is_affirmative(user_text) or _NO.search(user_text or "")):
-        return OFFER_SLOTS, "rule:answer_to_hold"          # a yes confirms, a no or cancel releases: both need the scheduling tools while a hold is live
+    live = _has_live_hold(ctx.conn, ctx.driver_id, ctx.now)
+    if live and ((len(user_text or "") <= 60 and (guardrails.is_affirmative(user_text) or _NO.search(user_text or ""))) or (len(user_text or "") <= 120 and re.search(r"\bcancel\b", user_text or "", re.I))):
+        return OFFER_SLOTS, "rule:answer_to_hold"          # a yes confirms, a no or any cancel releases: both need the scheduling tools while a hold is live (checked before the option-pick rule)
     if _PICK.search(user_text or "") and _options_shown(ctx.conn, ctx.thread_id):
         return OFFER_SLOTS, "rule:pick_option"
     return None
