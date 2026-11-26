@@ -420,7 +420,7 @@ function showFleet() {
     var d = st.data;
     tiles.textContent = "";
     if (d) {
-      tiles.append(tile("Drivers tracked", d.stats.tracked), tile("On time", d.stats.on_time, "ok"), tile("Late", d.stats.late, "late"), tile("Position mismatch", d.stats.mismatch, "bad"));
+      tiles.append(tile("Drivers tracked", d.stats.tracked), tile("On time", d.stats.on_time, "ok"), tile("Late (not mismatch)", d.stats.late, "late"), tile("Position mismatch", d.stats.mismatch, "bad"));
       badge.classList.toggle("hidden", !d.simulated); clock.textContent = hhmm(d.now) + " IST (demo clock)";
       if (facSel.options.length === 1) d.facilities.forEach(function (f) { facSel.append(h("option", { value: f.facility_id }, f.name)); });
     }

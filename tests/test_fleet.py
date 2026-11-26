@@ -280,9 +280,13 @@ def test_the_three_groups_are_exclusive_and_add_up(conn):
 def test_snapshot_gives_arrival_times_without_the_buffers(conn):
     fleet.simulate(conn, NOW)
     d = next(x for x in fleet.snapshot(conn, NOW)["drivers"] if x["has_position"])
-    assert d["arrival_position"] < d["eta_position"] and d["arrival_declared"] < d["eta_declared"]      # the buffers (gate + unload) are the difference
+    from datetime import datetime as _dt
+    buf = timedelta(minutes=d["buffers"]["gate_entry_min"] + d["buffers"]["unload_min"])
+    assert _dt.fromisoformat(d["eta_position"]) - _dt.fromisoformat(d["arrival_position"]) == buf
+    assert _dt.fromisoformat(d["eta_declared"]) - _dt.fromisoformat(d["arrival_declared"]) == buf      # the same clamp and the same buffers on both sides
 
 
 def test_static_files_are_always_revalidated(client):
-    r = client.get("/app/static/styles.css")
-    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")
+    for path in ("/app/static/styles.css", "/app/static/app.js"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")
