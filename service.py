@@ -107,7 +107,23 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
     if status == "ok" and reply is not None:
         # the model was told to relay the tracking sentences (must_tell_driver) but small models drop them: when a tool produced one the reply lacks, the system adds it
-        owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m in (tools.NO_SLOT_SENTENCE,) or m.startswith("Our tracking")]
+        trace = list(reply.tool_trace)
+        declared = [t for t in trace if t.get("name") == "declare_eta" and (t.get("result") or {}).get("recorded")]
+        if declared and not {"list_options", "hold_option", "escalate_to_human"} & set(names) and any(
+                isinstance(m, str) and m.startswith("Our tracking") for m in (declared[-1].get("result") or {}).get("must_tell_driver") or []):
+            # the delay was recorded and the tracked position moved the arrival, but the model stopped there (first message of the conversation): the driver must have a next step.
+            # CODE looks for slots for the tracked arrival: options appear as cards, or there is no feasible slot and the hand-off is written here (the same as when asked 'can I get a later slot?')
+            sid = (declared[-1].get("args") or {}).get("shipment_id") or (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0]
+            if sid:
+                res = tools.call_tool(ctx, "list_options", {"shipment_id": sid})
+                step = {"name": "list_options", "args": {"shipment_id": sid}, "result": res, "by": "code"}
+                trace.append(step)
+                names = list(names) + ["code:list_options"]
+                if capture is not None:
+                    capture.append(step)
+                if res.get("options"):
+                    reply_text = reply_text.rstrip() + "\n\nThere are slots that work with that arrival time, shown below as suggestions. Nothing is reserved until you choose one."
+        owed = [m for t in trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and (m == tools.NO_SLOT_SENTENCE or m.startswith("Our tracking"))]
         for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta), then the no-slot sentence (list_options)
             if m == tools.NO_SLOT_SENTENCE:
                 # one ops sentence plus 'Nothing is promised until they do': repeats of the hand-off are collapsed, the system sentence fills whichever half is missing
@@ -120,7 +136,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                     reply_text = reply_text.rstrip() + " " + tools.NOTHING_PROMISED
             elif not re.search(r"about \d+ km", reply_text):
                 reply_text = reply_text.rstrip() + "\n\n" + m
-        if not owed and "escalate_to_human" not in names:
+        if not owed and "escalate_to_human" not in names and guardrails.is_about_arrival(text):
             # an 'on time' claim or a plain question: the model may call declare_eta with the ETA on file (ignored: not the driver's words) or no tool at all, so no sentence was produced.
             # If a fresh position says the truck is much later than the ETA on file, the driver is told; the ETA on file is NOT changed here (only the driver's own claim or delay moves it)
             try:
