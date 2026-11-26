@@ -136,3 +136,12 @@ def one_handoff_sentence(text: str) -> str:
                 kept.append(s)
         lines.append(" ".join(kept))
     return "\n".join(lines)
+
+
+_ARRIVAL = re.compile(r"\d|\b(?:on\s+time|late|delay\w*|eta|arriv\w*|reach\w*|running|stuck|traffic|breakdown|broke\w*|tyre|tire|slots?|appointment|schedule\w*|when|how\s+long|minutes?|hours?|hrs?)\b", re.I)
+
+
+def is_about_arrival(text: str) -> bool:
+    """True when the driver's message is about arriving, being late or slots: only then may a tracking sentence be added to a reply that did not itself change the ETA.
+    'Thanks, anything else I should do?' is neutral and gets none."""
+    return bool(_ARRIVAL.search(text or ""))

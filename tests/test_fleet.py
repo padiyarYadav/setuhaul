@@ -588,3 +588,78 @@ def test_a_no_slot_reply_replays_once(conn):
     fake = FakeLLM([AssistantTurn(text="x")] * 3)
     r2 = service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, "one-r")["reply"]
     assert r2 == r1 and conn.execute("SELECT count(*) FROM driver_exceptions WHERE driver_id='DRV012' AND exception_status='ESCALATED'").fetchone()[0] == 1
+
+
+# ---- first message of the conversation, and a neutral follow-up (fifth manual test) ------------------------------------------------------------
+def test_first_message_delay_with_no_feasible_slot_says_so_and_creates_the_handoff(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=90, latest_finish="11:00"),)),
+                    AssistantTurn(text="Thanks, I have noted your delay.")])                    # the model stops after declare_eta
+    out = service.handle_chat(conn, fake, "DRV012", "I am running late, about 90 minutes, I must finish by 11", NOW, "fm-1")
+    r = out["reply"]
+    assert "Our tracking shows" in r and "No slot is available for that time, so the operations team will contact you" in r and r.count("Nothing is promised until they do") == 1
+    assert "code:list_options" in out["tools"]
+    assert conn.execute("SELECT count(*) FROM driver_exceptions WHERE driver_id='DRV012' AND exception_status='ESCALATED'").fetchone()[0] == 1
+
+
+def test_first_message_delay_with_feasible_slots_shows_them(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=30),)), AssistantTurn(text="Noted.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I am running late, about 30 minutes", NOW, "fm-2")
+    assert "code:list_options" in out["tools"]
+    if out["options"]:
+        assert "shown below as suggestions" in out["reply"] and "Nothing is reserved until you choose" in out["reply"] and "No slot is available" not in out["reply"]
+    else:
+        assert "No slot is available for that time" in out["reply"]                                   # never a bare tracking sentence with no next step
+
+
+def test_the_code_never_looks_for_slots_when_the_model_already_did(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=90, latest_finish="11:00"), _tc("list_options", 2, shipment_id="SHP1012"))),
+                    AssistantTurn(text="Done.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I am running late, about 90 minutes, I must finish by 11", NOW, "fm-3")
+    assert "code:list_options" not in out["tools"]
+
+
+@pytest.mark.parametrize("text", ["Thanks, anything else I should do?", "ok thanks", "thank you"])
+def test_a_neutral_follow_up_gets_no_tracking_sentence(conn, text):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="You are welcome.")] * 2), "DRV012", text, NOW, "nf-" + text[:4])
+    assert "Our tracking" not in out["reply"]
+
+
+@pytest.mark.parametrize("text", ["I am arriving on time", "when will I reach?", "can I get a slot?", "will I be late?"])
+def test_a_message_about_arrival_still_gets_it(conn, text):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Let me see.")] * 2), "DRV012", text, NOW, "af-" + text[:5])
+    assert "Our tracking shows" in out["reply"]
+
+
+def test_two_distinct_delay_messages_make_one_handoff(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    for i in range(2):
+        fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=90, latest_finish="11:00"),)), AssistantTurn(text="Noted.")])
+        service.handle_chat(conn, fake, "DRV012", f"I am running late, about 90 minutes, finish by 11 ({i})", NOW + timedelta(minutes=i), f"two-{i}")
+    assert conn.execute("SELECT count(*) FROM driver_exceptions WHERE driver_id='DRV012' AND exception_status='ESCALATED'").fetchone()[0] == 1
+
+
+def test_a_foreign_shipment_in_declare_eta_makes_no_code_lookup_and_no_text(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    foreign = conn.execute("SELECT shipment_id FROM shipments WHERE driver_id<>'DRV012' LIMIT 1").fetchone()[0]
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id=foreign, delay_minutes=90),)), AssistantTurn(text="Noted.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I am running late, about 90 minutes", NOW, "fo-1")
+    assert "code:list_options" not in out["tools"] and foreign not in out["reply"]
+
+
+def test_a_blocked_lookup_leaves_the_reply_alone(conn):
+    import service
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", repair_minutes=60),)), AssistantTurn(text="How late will you be in total?")])
+    out = service.handle_chat(conn, fake, "DRV012", "the repair takes about an hour", NOW, "bl-1")
+    assert "shown below" not in out["reply"] and "No slot is available" not in out["reply"]
