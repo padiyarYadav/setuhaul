@@ -256,7 +256,7 @@ def test_scripted_conversation_end_to_end_and_memory(conn):
     msgs = [tuple(r) for r in rows(conn, "SELECT sender_type, message_text FROM chat_messages WHERE thread_id=? ORDER BY rowid DESC LIMIT 4", thread)]
     assert any(t == "AGENT" and "suggestions" in m for t, m in msgs) and any(t == "DRIVER" and "Tyre" in m for t, m in msgs)
     nxt = FakeLLM([AssistantTurn(text="ok")])
-    service.handle_chat(conn, nxt, "DRV012", "the second one please", NOW + timedelta(minutes=1), "wa-2")
+    service.handle_chat(conn, nxt, "DRV012", "which one is closest to the gate?", NOW + timedelta(minutes=1), "wa-2")
     roles = [m["role"] for m in nxt.calls[0]]
     assert roles[0] == "system" and "user" in roles and "assistant" in roles             # earlier turns are in memory
 

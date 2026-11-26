@@ -205,6 +205,28 @@ def simulate(conn: sqlite3.Connection, now: datetime, seed: int = 7) -> int:
     return n
 
 
+def ensure_driver_position(conn: sqlite3.Connection, driver_id: str, now: datetime, seed: int = 7) -> bool:
+    """Demo only (config SETUHAUL_SIMULATE_POSITIONS): make sure ONE driver has a fresh SIMULATED point when their conversation needs it, so the cross-check does not depend on
+    someone having opened the ops map in the last 10 minutes. A fresh point (simulated or shared) is left alone. Safe inside a transaction."""
+    if not config.simulate_positions():
+        return False
+    last = latest_position(conn, driver_id, now)
+    if last is not None and (now - sc._dt(last["recorded_at"])) <= timedelta(minutes=config.position_fresh_min()):
+        return False
+    for sh in tracked_shipments(conn):
+        if sh["driver_id"] != driver_id:
+            continue
+        pt = simulated_point(sh, sc.effective_eta(conn, sh["shipment_id"])[0], now, seed)
+        if pt is None or conn.execute("SELECT 1 FROM driver_positions WHERE driver_id=? AND recorded_at=?", (driver_id, db.iso(now))).fetchone():
+            return False
+        if conn.in_transaction:
+            _insert_tx(conn, driver_id, pt[0], pt[1], now, "SIMULATED")
+        else:
+            store(conn, driver_id, pt[0], pt[1], now, "SIMULATED")
+        return True
+    return False
+
+
 def ensure_simulated(conn: sqlite3.Connection, now: datetime, max_age_s: int = 30) -> int:
     """Called when the ops map is opened: a new simulated point only when the newest simulated point is older than `max_age_s` seconds of the demo clock."""
     newest = conn.execute("SELECT max(recorded_at) FROM driver_positions WHERE source='SIMULATED'").fetchone()[0]

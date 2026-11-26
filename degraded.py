@@ -69,6 +69,25 @@ def handle(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
     if cls == "PENALTY_DISPUTE":
         call("escalate_to_human", reason_code="PENALTY_DISPUTE", shipment_id=None, summary="Penalty or compensation raised while the assistant was unavailable: " + redact.mask_phones_in_text(text)[:200])
         return PENALTY_TEXT, trace
+    return actions(ctx, text, call, trace)
+
+
+def hold_actions(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
+    """A pick of one of the options just shown ('Option 2', 'the second one'), answered by CODE first (the model is not asked): the screen's Select button must not depend on a model turn
+    (found in a manual test: the first Select after a cancel failed with 'I have not been able to hold a slot'). Yes and no still go through the model."""
+    if _live_hold_shipment(ctx) or not (re.search(r"\boption\b", text or "", re.I) and _PICK_NUM.match(text or "") or _PICK_ORD.match(text or "")):
+        return None      # a bare digit ('2' as an answer to 'how many hours late?') is never a pick here: the screen sends 'Option N'; the model path still handles the rest
+    trace: list[dict] = []
+
+    def call(name, **args):
+        res = tools.call_tool(ctx, name, args)
+        trace.append({"name": name, "args": args, "result": res, "by": "code"})
+        return res
+
+    return actions(ctx, text, call, trace)
+
+
+def actions(ctx, text, call, trace):
     held = _live_hold_shipment(ctx)
     if held and (guardrails.is_affirmative(text) and len(text) <= 60):
         r = call("confirm_option", shipment_id=held)

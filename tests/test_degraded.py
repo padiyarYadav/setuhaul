@@ -54,7 +54,7 @@ def test_a_penalty_message_with_no_model_is_a_dispute_handoff_and_promises_nothi
 def test_an_option_pick_a_yes_and_a_no_work_with_no_model(conn):
     prime(conn)
     pick = chat(conn, "Option 1", "d4", 1)
-    assert pick["tools"] == ["degraded:hold_option"] and "is now held for you" in pick["reply"] and "YES" in pick["reply"]
+    assert pick["tools"] == ["code:hold_option"] and "is now held for you" in pick["reply"] and "YES" in pick["reply"]
     assert conn.execute("SELECT count(*) FROM slot_holds WHERE driver_id='DRV012' AND hold_status='HELD'").fetchone()[0] == 1
     yes = chat(conn, "Yes", "d5", 2)
     assert yes["tools"] == ["degraded:confirm_option"] and "sent to the warehouse" in yes["reply"] and "not confirmed until" in yes["reply"]

@@ -189,6 +189,7 @@ def test_migration_is_idempotent(conn):
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "vol" / "x.db"))
+    monkeypatch.setenv("SETUHAUL_SIMULATE_POSITIONS", "on")
     for k, v in (("AUTH_SECRET", SECRET), ("WAREHOUSE_SECRET", WH), ("OPS_SECRET", OPS), ("SETUHAUL_DEMO_START", "2026-08-04T10:15:00+05:30")):
         monkeypatch.setenv(k, v)
     import api
@@ -356,3 +357,50 @@ def test_declare_eta_replay_writes_one_position_row(conn):
         tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
     n = conn.execute("SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1012' AND note LIKE '[POSITION]%'").fetchone()[0]
     assert n == 1
+
+
+# ---- the cross-check on an 'on time' claim, a status question and a Select click (found in the manual test) ----------------------------------------
+def test_on_time_claim_gets_the_tracking_sentence_even_without_declare_eta(conn, monkeypatch):
+    import service
+    monkeypatch.setenv("SETUHAUL_SIMULATE_POSITIONS", "off")
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="You are currently expected to arrive on time.")]), "DRV012", "I am arriving on time, no changes needed", NOW, "ot-1")
+    assert "Our tracking shows you about 13" in out["reply"] and "tracking suggests" in out["reply"] and "tell me" in out["reply"]
+    eta = conn.execute("SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1012' AND note LIKE '[POSITION]%'").fetchone()[0]
+    assert eta == 0                                                            # only a claim or a delay moves the ETA on file, never this sentence
+
+
+def test_status_mentions_the_tracking_gap(conn, monkeypatch):
+    import status
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    assert any("Our tracking shows" in l for l in status.shipment_status(conn, "DRV012", "SHP1012", NOW, "T"))
+
+
+def test_a_stale_simulated_position_is_refreshed_when_the_conversation_needs_it(conn, monkeypatch):
+    monkeypatch.setenv("SETUHAUL_SIMULATE_POSITIONS", "on")
+    assert fleet.ensure_driver_position(conn, "DRV012", NOW) is True
+    assert fleet.ensure_driver_position(conn, "DRV012", NOW) is False                       # fresh: left alone
+    assert fleet.ensure_driver_position(conn, "DRV012", NOW + timedelta(minutes=30)) is True    # 30 minutes later it is stale again
+
+
+def test_option_pick_is_decided_by_code_not_the_model(conn):
+    import service
+    ctx = _ctx(conn, "PK1")
+    tools.call_tool(ctx, "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 90})
+    tools.call_tool(ctx, "list_options", {"shipment_id": "SHP1012"})
+    out = service.handle_chat(conn, FakeLLM([]), "DRV012", "Option 1", NOW + timedelta(minutes=1), "pk-2")      # the model is never asked
+    assert out["tools"] == ["code:hold_option"] and out["hold"] and out["hold"]["state"] == "HELD"
+
+
+def test_a_bare_digit_is_not_a_pick_and_a_replay_adds_one_note(conn, monkeypatch):
+    import service
+    ctx = _ctx(conn, "BD1")
+    tools.call_tool(ctx, "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 90})
+    tools.call_tool(ctx, "list_options", {"shipment_id": "SHP1012"})
+    out = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Two hours, noted.")]), "DRV012", "2", NOW + timedelta(minutes=1), "bd-2")
+    assert out["tools"] == [] and not out["hold"]                                         # went to the model, nothing was held
+    monkeypatch.setenv("SETUHAUL_SIMULATE_POSITIONS", "on")
+    a = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Fine.")] * 2), "DRV012", "I am on time", NOW + timedelta(minutes=2), "bd-3")
+    b = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Fine.")] * 2), "DRV012", "I am on time", NOW + timedelta(minutes=2), "bd-3")
+    assert a["reply"] == b["reply"] or "tracking" not in b["reply"]
+    assert conn.execute("SELECT count(*) FROM driver_positions WHERE driver_id='DRV012'").fetchone()[0] <= 1

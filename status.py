@@ -10,6 +10,7 @@ from datetime import datetime
 import chat_store
 import console
 import db
+import fleet
 import scheduler as sc
 import tools
 
@@ -62,6 +63,10 @@ def shipment_status(conn: sqlite3.Connection, driver_id: str, shipment_id: str, 
         lines.append(f"Your case is with the operations team ({HANDOFF_TEXT.get(console._reason(ho['description']), HANDOFF_TEXT['OTHER'])}). "
                      "A person will follow up. No slot is promised until they do.")
     eta, source, conf = sc.effective_eta(conn, shipment_id)
+    fleet.ensure_driver_position(conn, driver_id, now)
+    track = tools.tracking_sentence(conn, driver_id, shipment_id, now, eta)
+    if track:
+        lines.append(track)
     last = conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (shipment_id,)).fetchone()
     if last is not None and (last["note"] or "").startswith("[POSITION]"):
         lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} (estimated from your tracked position; it differs from what you told us, low confidence).")
