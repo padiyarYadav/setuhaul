@@ -565,3 +565,26 @@ def test_one_handoff_sentence_unit():
     out = guardrails.one_handoff_sentence(t)
     assert out == "Sorry about that. I have passed your case to operations. Nothing is promised until they do."
     assert guardrails.one_handoff_sentence("Your slot is held.") == "Your slot is held."
+
+
+@pytest.mark.parametrize("keep", [
+    "I have passed your case to the operations team. If anyone is hurt you will call 112 now.",
+    "I have passed your case to the operations team. I cannot promise that; operations will follow up on the penalty.",
+    "I have passed your case to the operations team. The warehouse will contact you to confirm the dock.",
+])
+def test_the_collapse_never_drops_a_safety_penalty_or_warehouse_sentence(keep):
+    import guardrails
+    assert guardrails.one_handoff_sentence(keep) == keep
+
+
+def test_operations_hours_do_not_count_as_telling_the_driver(conn):
+    r = _no_slot_turn(conn, "Operations hours are 9 to 6.", "one-9")
+    assert "operations team will contact you" in r and "Nothing is promised until they do" in r
+
+
+def test_a_no_slot_reply_replays_once(conn):
+    import service
+    r1 = _no_slot_turn(conn, "I have passed your case to the operations team. They will contact you.", "one-r")
+    fake = FakeLLM([AssistantTurn(text="x")] * 3)
+    r2 = service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, "one-r")["reply"]
+    assert r2 == r1 and conn.execute("SELECT count(*) FROM driver_exceptions WHERE driver_id='DRV012' AND exception_status='ESCALATED'").fetchone()[0] == 1

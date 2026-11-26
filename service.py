@@ -107,12 +107,12 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
     if status == "ok" and reply is not None:
         # the model was told to relay the tracking sentences (must_tell_driver) but small models drop them: when a tool produced one the reply lacks, the system adds it
-        owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m.startswith(("Our tracking", tools.NO_SLOT_SENTENCE[:30]))]
+        owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m in (tools.NO_SLOT_SENTENCE,) or m.startswith("Our tracking")]
         for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta), then the no-slot sentence (list_options)
             if m == tools.NO_SLOT_SENTENCE:
                 # one ops sentence plus 'Nothing is promised until they do': repeats of the hand-off are collapsed, the system sentence fills whichever half is missing
                 reply_text = guardrails.one_handoff_sentence(reply_text)
-                told = bool(re.search(r"\b(?:operations|ops)\b|\bpassed your case\b|\bwill (?:contact|call|follow up)\b|\bperson will\b", reply_text, re.I))
+                told = bool(guardrails._HANDOFF_SENTENCE.search(reply_text))
                 promised = bool(re.search(r"nothing is promised|no slot is promised|nothing is guaranteed", reply_text, re.I))
                 if not told:
                     reply_text = reply_text.rstrip() + "\n\n" + (tools.NOTHING_PROMISED if promised else m)
