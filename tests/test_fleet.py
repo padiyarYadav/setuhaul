@@ -335,3 +335,24 @@ def test_driver_state_endpoint_is_driver_only_and_returns_the_hold(client):
     assert client.get("/driver/state", headers=role("ops")).status_code == 403
     r = client.get("/driver/state", headers=drv("DRV012"))
     assert r.status_code == 200 and r.json() == {"hold": None}
+
+
+def test_driver_state_is_per_driver(client):
+    import capacity as cap
+    from conftest import free_slot
+    c = db.connect()
+    sh = c.execute("SELECT shipment_id FROM shipments WHERE driver_id='DRV012' AND current_status IN ('IN_TRANSIT','WAITING','IN_DOCK') LIMIT 1").fetchone()[0]
+    cap.hold_slot(c, "DRV012", sh, free_slot(c), NOW, "k-state-1")
+    c.close()
+    mine = client.get("/driver/state", headers=drv("DRV012"))
+    assert mine.status_code == 200 and mine.json()["hold"] and mine.json()["hold"]["state"] == "HELD"
+    other = client.get("/driver/state", headers=drv("DRV001"))
+    assert other.status_code in (200, 403) and (other.status_code == 403 or other.json() == {"hold": None})
+
+
+def test_declare_eta_replay_writes_one_position_row(conn):
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    for _ in range(2):
+        tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
+    n = conn.execute("SELECT count(*) FROM eta_updates WHERE shipment_id='SHP1012' AND note LIKE '[POSITION]%'").fetchone()[0]
+    assert n == 1

@@ -365,7 +365,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                 "INSERT INTO eta_updates(eta_update_id,shipment_id,source_type,reported_by_driver_id,declared_eta_ts,confidence_code,"
                 "delay_reason_code,note,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (f"ETA-{uuid.uuid4().hex[:10]}", a.shipment_id, "DRIVER_DECLARED", ctx.driver_id, db.iso(est.eta), est.confidence,
-                 a.reason, ("[POSITION] " + est.basis if position_note else (a.note or est.basis))[:200], db.iso(stamp)))
+                 a.reason, (("[POSITION] " + est.basis + (" | " + a.note if a.note else "")) if position_note else (a.note or est.basis))[:200], db.iso(stamp)))
         _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=delay_minutes, declared_eta=db.iso(est.eta),
                           latest_finish=fin_ts, description=(a.note or est.basis))
     out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis, "eta_mismatch": est.mismatch,

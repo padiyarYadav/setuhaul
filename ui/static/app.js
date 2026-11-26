@@ -182,6 +182,7 @@ function showChat() {
   function poll() {
     if (sending) return;
     api("GET", "/driver/state").then(function (r) {
+      if (r.status === 403) { clearTimers(); return; }      // the trip ended or the role changed: stop asking (a 401 already signs out in api())
       if (r.status !== 200 || sending) return;
       var now = r.body.hold || null;
       if (holdKey(now) === holdKey(hold)) { if (now && hold) { hold = now; drawStrip(); } return; }

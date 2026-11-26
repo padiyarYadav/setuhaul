@@ -57,7 +57,7 @@ def shipment_status(conn: sqlite3.Connection, driver_id: str, shipment_id: str, 
     newer = cur is not None and ho is not None and conn.execute("SELECT 1 FROM appointments WHERE shipment_id=? AND is_current=1 AND booked_at > ? AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')",
                                                               (shipment_id, ho["reported_at"])).fetchone() is not None
     if ho is not None and newer:   # a slot was booked AFTER the case was opened AND an older case is open: say both without contradicting each other
-        lines.append("Operations also has an earlier note open on your case. The slot above stands as stated; they will contact you only if something needs to change.")
+        lines.append("Operations also has an earlier note open on your case. The slot above stands as stated; they may contact you if something needs to change.")
     elif ho is not None:
         lines.append(f"Your case is with the operations team ({HANDOFF_TEXT.get(console._reason(ho['description']), HANDOFF_TEXT['OTHER'])}). "
                      "A person will follow up. No slot is promised until they do.")
