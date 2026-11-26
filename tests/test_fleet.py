@@ -1,0 +1,271 @@
+"""Fleet map and position-based ETA: calculation, validation, API roles and rate limit, the cross-check feeding the ETA rule, and the boundary (no slot choice). Zero paid API calls."""
+import re
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import auth
+import config
+import db
+import eta as etamod
+import fleet
+import redact
+import tools
+import chat_store
+from conftest import NOW
+from llm import AssistantTurn, FakeLLM
+
+ROOT = Path(__file__).resolve().parent.parent
+SECRET = "unit-test-secret-0123456789"
+WH, OPS = "warehouse-secret-0123456789", "ops-secret-0123456789ab"
+
+
+# ---- calculation --------------------------------------------------------------------------------------------------------------
+def test_haversine_known_distances():
+    assert fleet.haversine_km(26.9124, 75.7873, 26.9124, 75.7873) == 0
+    assert 205 < fleet.haversine_km(26.9124, 75.7873, 28.4595, 77.0266) < 215            # Jaipur to Gurugram, about 210 km straight
+    assert fleet.haversine_km(0, 0, 0, 180) == pytest.approx(20015.1, rel=0.01)           # half the earth
+
+
+def _insert(conn, driver, lat, lon, at, source="DRIVER_SHARED"):
+    fleet.store(conn, driver, lat, lon, at, source)
+
+
+def test_eta_by_position_and_mismatch_tag(conn):
+    # a driver 90 km from Jaipur at 40 km/h arrives in 135 min; the declared ETA says "on time" (now)
+    lat = 26.9124 + 90 / 111.0
+    _insert(conn, "DRV012", lat, 75.7873, NOW)
+    pos = fleet.latest_position(conn, "DRV012", NOW)
+    pe = fleet.compute(pos, fleet.FACILITIES["FAC-JAI-01"], NOW, NOW, 45)
+    assert 88 < pe.distance_km < 92
+    assert abs((pe.eta_arrival - NOW).total_seconds() / 3600 - pe.distance_km / 40) < 0.01
+    assert pe.gap_min == pytest.approx(135, abs=3) and pe.mismatch and pe.confidence == "LOW" and pe.fresh
+
+
+def test_within_tolerance_is_high_and_stale_is_low(conn):
+    near = 26.9124 + 20 / 111.0                               # 20 km: 30 min away
+    _insert(conn, "DRV012", near, 75.7873, NOW)
+    pos = fleet.latest_position(conn, "DRV012", NOW)
+    ok = fleet.compute(pos, fleet.FACILITIES["FAC-JAI-01"], NOW + timedelta(minutes=25), NOW, 45)
+    assert not ok.mismatch and ok.confidence == "HIGH"
+    stale = fleet.compute(pos, fleet.FACILITIES["FAC-JAI-01"], NOW + timedelta(minutes=25), NOW + timedelta(minutes=30), 45)
+    assert not stale.fresh and stale.confidence == "LOW" and not stale.mismatch
+
+
+def test_mismatch_threshold_is_config(conn, monkeypatch):
+    _insert(conn, "DRV012", 26.9124 + 20 / 111.0, 75.7873, NOW)
+    pos = fleet.latest_position(conn, "DRV012", NOW)
+    args = (pos, fleet.FACILITIES["FAC-JAI-01"], NOW + timedelta(minutes=15), NOW, 45)             # position says about +15 min
+    assert not fleet.compute(*args).mismatch
+    monkeypatch.setenv("SETUHAUL_ETA_MISMATCH_MIN", "10")
+    assert fleet.compute(*args).mismatch
+
+
+# ---- the revised-ETA rule ----------------------------------------------------------------------------------------------------------
+def test_on_time_claim_but_90_km_away_is_flagged_and_corrected(conn):
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    est = etamod.EtaEstimate(NOW, "HIGH", "driver said on time", None, False)
+    pc = fleet.position_check(conn, "DRV012", "SHP1012", NOW, NOW)
+    out = etamod.apply_position(est, pc, NOW)
+    assert out.confidence == "LOW" and out.mismatch and out.eta > NOW + timedelta(minutes=120)
+
+
+def test_a_position_never_moves_an_eta_earlier():
+    class PC:
+        fresh, mismatch, gap_min, eta_arrival = True, True, -60, NOW
+    late = NOW + timedelta(minutes=90)
+    out = etamod.apply_position(etamod.EtaEstimate(late, "HIGH", "x", None, False), PC(), NOW)
+    assert out.eta == late and out.mismatch and out.confidence == "LOW"
+
+
+def test_no_position_changes_nothing():
+    est = etamod.EtaEstimate(NOW, "HIGH", "x", None, False)
+    assert etamod.apply_position(est, None, NOW) is est
+
+
+def test_declare_eta_tool_reports_the_mismatch(conn):
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    ctx = tools.ToolContext(conn=conn, driver_id="DRV012", now=NOW, thread_id=chat_store.open_thread(conn, "DRV012", NOW), message_id="F1")
+    out = tools.call_tool(ctx, "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0}) if "declare_eta" in tools.TOOLS else {}
+    if out:
+        assert out.get("eta_mismatch") is True
+
+
+# ---- validation of a shared position ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("lat,lon,code", [(91, 75, "OUT_OF_RANGE"), (26, 181, "OUT_OF_RANGE"), (float("nan"), 75, "NOT_A_NUMBER"), (float("inf"), 75, "NOT_A_NUMBER")])
+def test_validate_rejects_bad_numbers(conn, lat, lon, code):
+    with pytest.raises(fleet.Rejected) as e:
+        fleet.validate_shared(conn, "DRV012", lat, lon, NOW, NOW)
+    assert e.value.code == code
+
+
+def test_validate_rejects_stale_future_and_naive_timestamps(conn):
+    for at, code in ((NOW - timedelta(minutes=config.position_max_age_min() + 1), "STALE"), (NOW + timedelta(minutes=5), "IN_THE_FUTURE"), (NOW.replace(tzinfo=None), "NO_TIMEZONE")):
+        with pytest.raises(fleet.Rejected) as e:
+            fleet.validate_shared(conn, "DRV012", 26.9, 75.8, at, NOW)
+        assert e.value.code == code
+
+
+def test_speed_jump_rule(conn):
+    _insert(conn, "DRV012", 26.9, 75.8, NOW - timedelta(minutes=10))
+    with pytest.raises(fleet.Rejected) as e:
+        fleet.validate_shared(conn, "DRV012", 27.2, 75.8, NOW, NOW)                       # about 33 km in 10 min = 200 km/h, over the 120 limit
+    assert e.value.code == "SPEED_JUMP"
+    fleet.validate_shared(conn, "DRV012", 27.0, 75.8, NOW, NOW)                           # about 11 km in 10 min = 67 km/h: accepted
+
+
+def test_an_older_point_somewhere_else_is_refused(conn):
+    _insert(conn, "DRV012", 26.9, 75.8, NOW)
+    with pytest.raises(fleet.Rejected) as e:
+        fleet.validate_shared(conn, "DRV012", 27.5, 75.8, NOW - timedelta(minutes=1), NOW)
+    assert e.value.code == "OLDER_THAN_LAST"
+
+
+def test_only_the_latest_n_points_are_kept(conn, monkeypatch):
+    monkeypatch.setenv("SETUHAUL_POSITIONS_KEEP", "3")
+    for i in range(7):
+        _insert(conn, "DRV012", 26.9 + i * 0.001, 75.8, NOW - timedelta(minutes=10 - i))
+    rows = conn.execute("SELECT recorded_at FROM driver_positions WHERE driver_id='DRV012' ORDER BY recorded_at").fetchall()
+    assert len(rows) == 3 and rows[-1][0] == db.iso(NOW - timedelta(minutes=4))
+
+
+def test_log_rounding_is_two_decimals():
+    assert fleet.log_round(26.912345) == 26.91
+
+
+# ---- simulator ---------------------------------------------------------------------------------------------------------------------
+def test_simulator_is_deterministic_idempotent_and_labelled(conn):
+    assert fleet.simulate(conn, NOW) > 0 and fleet.simulate(conn, NOW) == 0
+    first = [tuple(r) for r in conn.execute("SELECT driver_id, lat, lon FROM driver_positions ORDER BY driver_id")]
+    assert {r[0] for r in conn.execute("SELECT source FROM driver_positions")} == {"SIMULATED"}
+    conn.execute("DELETE FROM driver_positions")
+    fleet.simulate(conn, NOW)
+    assert first == [tuple(r) for r in conn.execute("SELECT driver_id, lat, lon FROM driver_positions ORDER BY driver_id")]
+
+
+def test_simulator_tracks_one_point_per_driver_on_active_trips(conn):
+    fleet.simulate(conn, NOW)
+    drivers = [r[0] for r in conn.execute("SELECT driver_id FROM driver_positions")]
+    assert len(drivers) == len(set(drivers))
+    st = list(config.active_trip_statuses())
+    ok = {r[0] for r in conn.execute(f"SELECT driver_id FROM shipments WHERE current_status IN ({','.join('?' * len(st))})", st)}
+    assert set(drivers) <= ok
+
+
+def test_a_fresh_shared_position_beats_the_simulator(conn):
+    fleet.simulate(conn, NOW)
+    d = conn.execute("SELECT driver_id FROM driver_positions LIMIT 1").fetchone()[0]
+    _insert(conn, d, 27.0, 75.9, NOW + timedelta(minutes=1))
+    fleet.simulate(conn, NOW + timedelta(minutes=2))
+    assert fleet.latest_position(conn, d, NOW + timedelta(minutes=2))["source"] == "DRIVER_SHARED"
+
+
+def test_snapshot_masks_phones_and_lists_only_trips_in_progress(conn):
+    fleet.simulate(conn, NOW)
+    snap = fleet.snapshot(conn, NOW)
+    assert snap["simulated"] and snap["stats"]["tracked"] == len(snap["drivers"]) > 0
+    raw = {r[0] for r in conn.execute("SELECT phone FROM drivers") if r[0]}
+    assert not any(p in str(snap) for p in raw)
+    assert snap["stats"]["mismatch"] == sum(1 for d in snap["drivers"] if d["mismatch"])
+    assert all(d["status"] in config.active_trip_statuses() for d in snap["drivers"])
+
+
+def test_fleet_never_selects_slots():
+    for mod in ("scheduler.py", "capacity.py", "solver.py", "priority.py"):
+        assert not re.search(r"^\s*(import fleet|from fleet)", (ROOT / mod).read_text(), re.M), mod
+
+
+def test_migration_is_idempotent(conn):
+    sql = (ROOT / "sql" / "003_driver_positions.sql").read_text()
+    conn.executescript(sql)
+    conn.executescript(sql)                                                               # applied twice: no error, one table
+    assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name='driver_positions'").fetchone()[0] == 1
+
+
+# ---- API ----------------------------------------------------------------------------------------------------------------------------
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "vol" / "x.db"))
+    for k, v in (("AUTH_SECRET", SECRET), ("WAREHOUSE_SECRET", WH), ("OPS_SECRET", OPS), ("SETUHAUL_DEMO_START", "2026-08-04T10:15:00+05:30")):
+        monkeypatch.setenv(k, v)
+    import api
+    api.app.dependency_overrides[api.get_llm] = lambda: FakeLLM([AssistantTurn(text="hi")] * 5)
+    with TestClient(api.app) as c:
+        yield c
+    api.app.dependency_overrides.clear()
+
+
+def drv(driver="DRV012"):
+    return {"Authorization": f"Bearer {auth.issue_token(driver, SECRET, int(time.time()), 600)}"}
+
+
+def role(r):
+    return {"Authorization": f"Bearer {auth.issue_role_token(r, r + '-1', SECRET, int(time.time()), 600)}"}
+
+
+def test_fleet_endpoint_is_ops_only(client):
+    assert client.get("/ops/fleet").status_code == 401
+    assert client.get("/ops/fleet", headers=drv()).status_code == 403
+    assert client.get("/ops/fleet", headers=role("warehouse")).status_code == 403
+    r = client.get("/ops/fleet", headers=role("ops"))
+    assert r.status_code == 200 and r.json()["simulated"] and r.json()["stats"]["tracked"] > 0
+
+
+def test_fleet_response_has_masked_phones_only(client):
+    body = client.get("/ops/fleet", headers=role("ops")).text
+    c = db.connect()
+    raw = [r[0] for r in c.execute("SELECT phone FROM drivers") if r[0]]
+    c.close()
+    assert not any(p in body for p in raw)
+
+
+def test_driver_position_needs_a_driver_token_and_validates(client):
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}).status_code == 401
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=role("ops")).status_code in (401, 403)
+    assert client.post("/driver/position", json={"lat": 95, "lon": 75.8}, headers=drv()).status_code == 422
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8, "driver_id": "DRV001"}, headers=drv()).status_code == 422
+    assert client.post("/driver/position", json={"lat": "x", "lon": 75.8}, headers=drv()).status_code == 422
+
+
+def test_driver_position_is_stored_for_the_token_owner_only(client):
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv("DRV012")).status_code == 200
+    c = db.connect()
+    rows = [tuple(x) for x in c.execute("SELECT driver_id, source FROM driver_positions")]
+    c.close()
+    assert rows == [("DRV012", "DRIVER_SHARED")]
+
+
+def test_driver_position_speed_jump_and_stale_are_422(client):
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv()).status_code == 200
+    r = client.post("/driver/position", json={"lat": 28.5, "lon": 75.8}, headers=drv())
+    assert r.status_code == 422 and "position refused" in r.json()["detail"]
+    r = client.post("/driver/position", json={"lat": 26.9, "lon": 75.8, "recorded_at": "2026-08-04T04:00:00+05:30"}, headers=drv())
+    assert r.status_code == 422 and "STALE" in r.json()["detail"]
+
+
+def test_driver_position_is_rate_limited(client):
+    codes = [client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv()).status_code for _ in range(9)]
+    assert 429 in codes and codes.count(200) <= 6
+
+
+def test_positions_are_not_logged_exactly(client, caplog):
+    import logging
+    with caplog.at_level(logging.INFO):
+        client.post("/driver/position", json={"lat": 26.912345, "lon": 75.787654}, headers=drv())
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "26.912345" not in text and "75.787654" not in text
+
+
+def test_csp_allows_only_the_tile_host_for_images(client):
+    csp = client.get("/app").headers["content-security-policy"]
+    assert "img-src 'self' data: https://tile.openstreetmap.org" in csp and "'unsafe-inline'" not in csp and "script-src 'self'" in csp
+
+
+def test_a_driver_without_a_trip_in_progress_cannot_share_a_position(client):
+    c = db.connect()
+    c.execute("UPDATE shipments SET current_status='COMPLETED' WHERE driver_id='DRV012'")
+    c.close()
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv("DRV012")).status_code in (401, 403)

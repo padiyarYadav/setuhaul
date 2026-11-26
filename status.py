@@ -96,3 +96,30 @@ def is_status_question(text: str) -> bool:
         return False
     t = _GREET.sub("", t).strip(" ?.!,").strip()
     return any(p.match(t) for p in _WHOLE)
+
+
+# ---- after a hand-off: "thanks, anything else I should do?" -----------------------------------------------------------------------------------------
+_REQUEST_WORDS = re.compile(r"\d|\b(late|delay\w*|broke\w*|breakdown|tyre|tire|accident|stuck|traffic|rain|hurt|fire|penalt\w*|fine[sd]?|charge[sd]?|ignore|instead|change|cancel|reschedul\w*|book|hold|confirm|option|slot|can i|could i|please give|escalat\w*|human|person)\b", re.I)
+_CLOSING = re.compile(r"^(?:ok(?:ay)?[ ,.!]*)?(?:thanks?(?: you)?|thx|shukriya|dhanyavaad|dhanyawad)\b|\banything else\b|\bwhat (?:should|do|can|shall) i do\b|\bwhat (?:now|next)\b|\bshould i (?:do|wait|call)\b|\bwhat happens (?:now|next)\b|\bany(?:thing)? (?:more|other)\b", re.I)
+CLOSING_REPLY = "Operations will contact you. You do not need to do anything else for now, and no slot is promised until they do."
+CLOSING_SAFETY = " If you or anyone is hurt or in danger, call 112 right now."
+
+
+def open_handoff_severity(conn: sqlite3.Connection, driver_id: str) -> str | None:
+    r = conn.execute("SELECT severity_code FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED' ORDER BY CASE severity_code WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END, rowid DESC LIMIT 1",
+                     (driver_id,)).fetchone()
+    return r["severity_code"] if r else None
+
+
+def is_closing_question(conn: sqlite3.Connection, driver_id: str, text: str) -> bool:
+    """A short thanks or 'anything else should I do?' from a driver whose case is with operations. Anything with a number, a delay word, a request or a safety/penalty word goes to the assistant."""
+    import guardrails
+    t = re.sub(r"\s+", " ", (text or "").strip())
+    if not t or len(t) > 80 or _REQUEST_WORDS.search(t) or guardrails.classify_escalation(t) is not None:
+        return False
+    return bool(_CLOSING.search(t)) and open_handoff_severity(conn, driver_id) is not None
+
+
+def closing_reply(conn: sqlite3.Connection, driver_id: str) -> str:
+    """Built from the records, never by the model (it once answered 'No, you're all set' to a driver whose case was open)."""
+    return CLOSING_REPLY + (CLOSING_SAFETY if open_handoff_severity(conn, driver_id) == "CRITICAL" else "")

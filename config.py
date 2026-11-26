@@ -40,6 +40,7 @@ def check_startup() -> None:
     _int_env("SETUHAUL_HOLD_TTL_SPIKE_MIN", 5, 1, 120)
     clarify_limit()
     batch_window_minutes()
+    positions_keep(); avg_speed_kmh(); gate_entry_min(); unload_buffer_min(); eta_mismatch_min(); position_fresh_min(); max_speed_jump_kmh(); position_max_age_min()
     _ownership_map()          # a malformed ownership entry or timeout stops the start, not the first booking
     pending_ttl_minutes()
     if env() != "prod":
@@ -125,3 +126,60 @@ def clarify_limit() -> int:
 def batch_window_minutes() -> int:
     """Requests contend only inside this window (SETUHAUL_BATCH_WINDOW_MIN, default 5 minutes; class guidance item 7)."""
     return _int_env("SETUHAUL_BATCH_WINDOW_MIN", 5, 1, 120)
+
+
+# ---- fleet map and position-based ETA (class guidance item 8, supplied data has no GPS) -------------------------------------------------------------
+def _float_env(name: str, default: float, lo: float, hi: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        raise RuntimeError(f"{name}={raw!r} is not a number") from None
+    if not lo <= v <= hi:
+        raise RuntimeError(f"{name} must be between {lo} and {hi}")
+    return v
+
+
+def positions_keep() -> int:
+    """How many of the latest points are kept per driver (pruned on every write)."""
+    return _int_env("SETUHAUL_POSITIONS_KEEP", 20, 2, 500)
+
+
+def avg_speed_kmh() -> float:
+    return _float_env("SETUHAUL_AVG_SPEED_KMH", 40.0, 5.0, 120.0)
+
+
+def gate_entry_min() -> int:
+    return _int_env("SETUHAUL_GATE_ENTRY_MIN", 15, 0, 120)
+
+
+def unload_buffer_min() -> int:
+    """Loading or unloading buffer added to the position ETA (default: 45 minutes; the shipment's own expected unload time wins when it has one)."""
+    return _int_env("SETUHAUL_UNLOAD_BUFFER_MIN", 45, 0, 480)
+
+
+def eta_mismatch_min() -> int:
+    """The gap between the position-based ETA and the declared ETA that makes a driver a mismatch (default 20 minutes)."""
+    return _int_env("SETUHAUL_ETA_MISMATCH_MIN", 20, 1, 600)
+
+
+def position_fresh_min() -> int:
+    """A position older than this is stale: it can no longer correct an ETA (confidence LOW)."""
+    return _int_env("SETUHAUL_POSITION_FRESH_MIN", 10, 1, 240)
+
+
+def max_speed_jump_kmh() -> float:
+    """A driver-shared point that implies a speed above this since their previous point is rejected as a jump (default 120 km/h)."""
+    return _float_env("SETUHAUL_MAX_JUMP_KMH", 120.0, 20.0, 400.0)
+
+
+def position_max_age_min() -> int:
+    """A driver-shared point older than this (by its own timestamp) is rejected as stale."""
+    return _int_env("SETUHAUL_POSITION_MAX_AGE_MIN", 5, 1, 120)
+
+
+def simulate_positions() -> bool:
+    """The ops map fills in SIMULATED positions on demand (default on: the supplied data has no GPS). Real shared positions always win while they are fresh."""
+    return os.environ.get("SETUHAUL_SIMULATE_POSITIONS", "on").strip().lower() not in ("off", "0", "false", "no")

@@ -11,6 +11,7 @@ The database is created from the committed seed on first start. /health reveals 
 import functools
 import hmac
 import logging
+from datetime import datetime
 import os
 import re
 import secrets
@@ -30,15 +31,18 @@ import console
 import db
 import ratelimit
 import reconcile
+import fleet
 import ladder
 import redact
 import service
 import trips
 from llm import LLM, NotConfigured, UnavailableLLM
 
+log = logging.getLogger("setuhaul.api")
 VERSION = "0.3.0"
 ID_RE = r"^[A-Za-z0-9_-]{1,60}$"
 
+position_limiter = ratelimit.Limiter(limit=6, window_s=60)                    # shared positions per driver per minute
 chat_limiter = ratelimit.Limiter(limit=10, window_s=60)                       # messages per driver per minute (protects the model budget too)
 # Driver login failures are counted on THREE keys so that nobody can lock a victim out: (phone, address) 5 failures, phone alone 20 (a distributed guess),
 # address alone 30. Operator login has its own counter, so locking the drivers' side never locks the operators out (and vice versa). Behind a proxy
@@ -50,7 +54,7 @@ operator_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, locko
 
 
 def reset_limits() -> None:
-    for lim in (chat_limiter, login_failures, phone_failures, ip_failures, operator_failures):
+    for lim in (position_limiter, chat_limiter, login_failures, phone_failures, ip_failures, operator_failures):
         lim.reset()
 
 
@@ -74,7 +78,7 @@ app = FastAPI(title="SetuHaul exception service", version=VERSION, lifespan=life
 # ---- the small web UI (plain files in ui/, no build step) -------------------------------------------------------------------------
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 UI_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-          "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+          "connect-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 @app.get("/app", include_in_schema=False)
@@ -252,6 +256,33 @@ def health():
 
 
 # ---- driver ----------------------------------------------------------------------------------------------------------------------
+class PositionIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lon: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    recorded_at: datetime | None = None            # ISO time with a timezone; empty = now
+
+
+@app.post("/driver/position")
+def driver_position(body: PositionIn, p: auth.Principal = Depends(current_session)):
+    """A driver shares where they are (optional). Identity from the token only. Refused: stale or future timestamps, a jump faster than the speed limit (default 120 km/h) from the previous point,
+    out-of-range or non-finite numbers; at most 6 per minute. Only the latest points are kept. Positions are never written to logs or traces beyond a 2-decimal rounding."""
+    if not position_limiter.allow(p.subject):
+        raise HTTPException(status_code=429, detail="too many position updates, please wait a moment")
+    now = clock.now()
+    at = body.recorded_at or now
+    conn = db.connect()
+    try:
+        try:
+            fleet.submit_shared(conn, p.subject, body.lat, body.lon, at, now)
+        except fleet.Rejected as e:
+            raise HTTPException(status_code=422, detail=f"position refused: {e.code}")
+    finally:
+        conn.close()
+    log.info("position accepted lat~%s lon~%s", fleet.log_round(body.lat), fleet.log_round(body.lon))
+    return {"ok": True}
+
+
 @app.post("/chat")
 def chat(body: ChatIn, p: auth.Principal = Depends(current_session), llm: LLM = Depends(get_llm)):
     driver_id = p.subject
@@ -310,6 +341,17 @@ def warehouse_email_reply(body: EmailReplyIn, appointment_id: str = Path(pattern
 
 class ResolveIn(BaseModel):
     note: str = Field(min_length=1, max_length=300)
+
+
+@app.get("/ops/fleet")
+def ops_fleet(_: auth.Principal = Depends(require("ops"))):
+    """The fleet map data (ops only): drivers with a trip in progress, masked phones, positions (SIMULATED unless a driver shared one), both ETAs, confidence and the mismatch flag.
+    Opening it fills in simulated points when they are older than 30 seconds of the demo clock. Plain code, no model, nothing here chooses a slot."""
+    def run(conn):
+        if config.simulate_positions():
+            fleet.ensure_simulated(conn, clock.now())
+        return fleet.snapshot(conn, clock.now())
+    return _conn_call(run)
 
 
 @app.post("/ops/reconcile")

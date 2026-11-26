@@ -46,7 +46,11 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
     status, names, degraded_reply = "ok", [], False
     opts_before = ui_state.options_count(conn, thread_id)
     try:
-        if status_mod.is_status_question(text):
+        if status_mod.is_closing_question(conn, driver_id, text):
+            # a case is with operations and the driver says thanks or asks what else to do: the answer comes from the records, not from the model
+            reply_text, names = status_mod.closing_reply(conn, driver_id), ["closing_reply"]
+            reply = None
+        elif status_mod.is_status_question(text):
             # a plain status question is answered from the records in code (appointment, open hand-off, ETA): the model is not asked, so it cannot contradict them
             reply_text, names = status_mod.reply(conn, driver_id, thread_id, now), ["status_summary"]
             reply = None
