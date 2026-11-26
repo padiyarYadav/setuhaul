@@ -530,3 +530,38 @@ def test_on_time_never_moves_the_eta_on_file_and_replays_once_with_no_model(conn
     assert conn.execute("SELECT count(*) FROM eta_updates").fetchone()[0] == before
     assert a["reply"].count("Our tracking") == 1 and b["reply"].count("Our tracking") == 1
     assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1
+
+
+def _no_slot_turn(conn, model_text, mid):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0, latest_finish="11:00"),)),
+                    AssistantTurn(tool_calls=(_tc("list_options", 2, shipment_id="SHP1012"),)), AssistantTurn(text=model_text)])
+    return service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, mid)["reply"]
+
+
+HANDOFF = r"(?:will contact|will call|will follow up|passed your case|a person will)"
+
+
+def test_the_model_saying_the_handoff_three_times_is_collapsed_to_one_plus_nothing_promised(conn):
+    r = _no_slot_turn(conn, "I have passed your case to the operations team. They will contact you. A person will follow up with you soon.", "one-1")
+    assert len(re.findall(HANDOFF, r, re.I)) == 1 and r.count("Nothing is promised until they do") == 1
+    assert r.count("Our tracking shows") == 1 and "These options start from" not in r and "I will plan slots" not in r
+
+
+def test_the_system_sentence_fills_in_when_the_model_says_nothing_about_the_handoff(conn):
+    r = _no_slot_turn(conn, "Let me check.", "one-2")
+    assert len(re.findall(HANDOFF, r, re.I)) == 1 and r.count("Nothing is promised until they do") == 1 and "operations team will contact you" in r
+
+
+def test_only_the_promise_half_is_added_when_the_model_already_said_the_handoff(conn):
+    r = _no_slot_turn(conn, "No safe slot is available, so the operations team will contact you.", "one-3")
+    assert len(re.findall(HANDOFF, r, re.I)) == 1 and r.count("Nothing is promised until they do") == 1
+
+
+def test_one_handoff_sentence_unit():
+    import guardrails
+    t = "Sorry about that. I have passed your case to operations. They will contact you. Nothing is promised until they do."
+    out = guardrails.one_handoff_sentence(t)
+    assert out == "Sorry about that. I have passed your case to operations. Nothing is promised until they do."
+    assert guardrails.one_handoff_sentence("Your slot is held.") == "Your slot is held."
