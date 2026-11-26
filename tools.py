@@ -311,8 +311,14 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
         plan = sc._dt(sh["original_eta_ts"])   # "N minutes late" is measured against the plan: retries and corrections replace, never stack
         est = etamod.revise_eta(plan, ctx.now, delay_minutes=delay_minutes, delay_kind=a.delay_kind, stated_eta=stated,
                                 approximate=a.approximate)
+        claimed, pc, position_note = est.eta, None, None
         if est.eta is not None:   # class guidance item 8: the driver's claim is cross-checked against their position (confidence, a mismatch flag, a correction when the position says later)
-            est = etamod.apply_position(est, fleet.position_check(ctx.conn, ctx.driver_id, a.shipment_id, est.eta, ctx.now), ctx.now)
+            pc = fleet.position_check(ctx.conn, ctx.driver_id, a.shipment_id, est.eta, ctx.now)
+            est = etamod.apply_position(est, pc, ctx.now)
+            if est.mismatch and pc is not None and est.eta != claimed:
+                fac = ctx.conn.execute("SELECT f.facility_name FROM shipments s JOIN facilities f ON f.facility_id=s.destination_facility_id WHERE s.shipment_id=?", (a.shipment_id,)).fetchone()
+                position_note = (f"Our tracking shows you about {pc.distance_km:.0f} km from {fac[0] if fac else 'the facility'}, so we estimate you arrive at {est.eta:%H:%M}, not {claimed:%H:%M}. "
+                                 f"I will plan slots from {est.eta:%H:%M}. If that is wrong, tell me your real arrival time.")
         chat_store.set_thread(ctx.conn, ctx.thread_id, shipment_id=a.shipment_id, intent="REPORT_DELAY")
         prior = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
         if est.eta is None and ignored_stated and delay_minutes is None:
@@ -359,11 +365,12 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                 "INSERT INTO eta_updates(eta_update_id,shipment_id,source_type,reported_by_driver_id,declared_eta_ts,confidence_code,"
                 "delay_reason_code,note,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (f"ETA-{uuid.uuid4().hex[:10]}", a.shipment_id, "DRIVER_DECLARED", ctx.driver_id, db.iso(est.eta), est.confidence,
-                 a.reason, (a.note or est.basis)[:200], db.iso(stamp)))
+                 a.reason, ("[POSITION] " + est.basis if position_note else (a.note or est.basis))[:200], db.iso(stamp)))
         _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=delay_minutes, declared_eta=db.iso(est.eta),
                           latest_finish=fin_ts, description=(a.note or est.basis))
     out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis, "eta_mismatch": est.mismatch,
-           "latest_finish": finish.isoformat() if finish else None, "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
+           "latest_finish": finish.isoformat() if finish else None,
+           "must_tell_driver": ([position_note] if position_note else []) + _appointment_problems(ctx, a.shipment_id)}
     if ignored_stated:
         out["note"] = "stated_eta was ignored: that time is not in the driver's words. The delay minutes were used."
     return out
@@ -392,6 +399,9 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
            "note": "These are suggestions only. Nothing is reserved until hold_option succeeds."}
     if held_back:
         out["must_tell_driver"] = ["The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."]
+    lastn = ctx.conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (a.shipment_id,)).fetchone()
+    if res.eta and lastn and (lastn["note"] or "").startswith("[POSITION]"):
+        out.setdefault("must_tell_driver", []).append(f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned.")
     if not options:
         # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
         # when no feasible slot exists the hand-off is written here, and the model only relays it.

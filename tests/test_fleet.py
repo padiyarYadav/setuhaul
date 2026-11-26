@@ -290,3 +290,48 @@ def test_static_files_are_always_revalidated(client):
     for path in ("/app/static/styles.css", "/app/static/app.js"):
         r = client.get(path)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers.get("etag")
+
+
+# ---- what the driver is told (fixes from the manual test) ----------------------------------------------------------------------------
+def _ctx(conn, mid="P1", driver="DRV012"):
+    return tools.ToolContext(conn=conn, driver_id=driver, now=NOW, thread_id=chat_store.open_thread(conn, driver, NOW), message_id=mid, user_text="I am arriving on time, no changes needed")
+
+
+def test_on_time_claim_with_a_far_position_tells_the_driver_why(conn):
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    out = tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
+    note = " ".join(out.get("must_tell_driver", []))
+    assert out["recorded"] and out["eta_mismatch"] and "tracking shows you about 90 km" in note and "not " in note and "tell me your real arrival time" in note
+
+
+def test_the_corrected_eta_is_not_labelled_as_what_the_driver_declared(conn):
+    import status
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
+    line = status.shipment_status(conn, "DRV012", "SHP1012", NOW, "T")[-1]
+    assert "tracked position" in line and "driver declared" not in line
+
+
+def test_options_after_a_position_correction_say_where_they_start(conn):
+    _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
+    tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
+    out = tools.call_tool(_ctx(conn, "P2"), "list_options", {"shipment_id": "SHP1012"})
+    assert any("tracking estimates" in m for m in out.get("must_tell_driver", []))
+
+
+def test_a_confirmed_slot_and_an_older_open_case_do_not_contradict(conn):
+    import status
+    ctx = _ctx(conn)
+    tools.call_tool(ctx, "escalate_to_human", {"shipment_id": "SHP1012", "reason_code": "NO_FEASIBLE_SLOT", "summary": "no slot"})
+    conn.execute("UPDATE appointments SET is_current=0 WHERE shipment_id='SHP1012'")
+    slot = conn.execute("SELECT slot_id FROM appointment_slots WHERE slot_id NOT IN (SELECT slot_id FROM appointments WHERE appointment_status IN ('CONFIRMED','PENDING_CONFIRMATION')) LIMIT 1").fetchone()[0]
+    conn.execute("INSERT INTO appointments(appointment_id,shipment_id,slot_id,appointment_status,is_current,booked_at,booking_source,updated_at) VALUES ('APT-HLD-T1','SHP1012',?, 'CONFIRMED',1,?,'PLANNER',?)", (slot, db.iso(NOW + timedelta(minutes=5)), db.iso(NOW)))
+    text = " ".join(status.shipment_status(conn, "DRV012", "SHP1012", NOW + timedelta(minutes=6), "T"))
+    assert "is confirmed" in text and "no slot is promised" not in text and "slot above stands" in text
+
+
+def test_driver_state_endpoint_is_driver_only_and_returns_the_hold(client):
+    assert client.get("/driver/state").status_code == 401
+    assert client.get("/driver/state", headers=role("ops")).status_code == 403
+    r = client.get("/driver/state", headers=drv("DRV012"))
+    assert r.status_code == 200 and r.json() == {"hold": None}
