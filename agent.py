@@ -4,6 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import case_state
+import chat_store
+import nba as nba_mod
+import status as status_mod
 import tools
 import tracing
 from llm import LLM, AssistantTurn
@@ -39,6 +42,8 @@ class AgentReply:
     text: str
     tool_trace: list[dict] = field(default_factory=list)   # [{"name", "args", "result"}] for evals and the audit log
     steps: int = 0
+    next_best_action: str | None = None
+    nba_source: str | None = None
 
 
 def run_turn(llm: LLM, ctx: tools.ToolContext, history: list[dict], user_text: str) -> AgentReply:
@@ -47,18 +52,28 @@ def run_turn(llm: LLM, ctx: tools.ToolContext, history: list[dict], user_text: s
     if not history or history[-1] != {"role": "user", "content": user_text}:
         messages.append({"role": "user", "content": user_text})
     trace: list[dict] = []
-    schemas = tools.schemas()
+    # 1. the structured next best action, BEFORE any tool call; code then decides which tools are reachable
+    action, source = tracing.span("next_best_action", "chain", lambda: nba_mod.choose(llm, ctx, messages[2:], user_text), inputs={"driver_message": user_text})
+    chat_store.system_log(ctx.conn, ctx.thread_id, "next_best_action", {"action": action, "source": source, "message_id": ctx.message_id}, ctx.now)
+    if action == nba_mod.ANSWER_STATUS:   # a status answer is built from the records in code: the model is not asked
+        return AgentReply(status_mod.reply(ctx.conn, ctx.driver_id, ctx.thread_id, ctx.now), trace, 0, action, source)
+    allowed = nba_mod.allowed_tools(action)
+    schemas = [s for s in tools.schemas() if s["name"] in allowed]
+    messages.insert(2, {"role": "system", "content": f"NEXT BEST ACTION for this turn: {action}. Do only that. Tools outside it are not available."})   # before the history, never trailing
     for step in range(1, MAX_STEPS + 1):
         turn: AssistantTurn = tracing.span("model_call", "llm", lambda: llm.complete(messages, schemas),
                                            inputs={"messages": messages, "tools": [s["name"] for s in schemas]})
         if not turn.tool_calls:
-            return AgentReply(turn.text.strip() or FALLBACK, trace, step)
+            return AgentReply(turn.text.strip() or FALLBACK, trace, step, action, source)
         messages.append({"role": "assistant", "content": turn.text, "tool_calls": [
             {"id": c.id, "name": c.name, "args": c.args} for c in turn.tool_calls]})
         for c in turn.tool_calls:
-            result = tracing.span(c.name, "tool", lambda c=c: tools.call_tool(ctx, c.name, c.args), inputs=c.args)
+            if c.name not in allowed:   # the model asked for a tool its action does not allow: refuse, never execute (a scheduling tool outside OFFER_SLOTS)
+                result = {"error": f"The tool {c.name} is not available for the action {action}. Answer the driver in words."}
+            else:
+                result = tracing.span(c.name, "tool", lambda c=c: tools.call_tool(ctx, c.name, c.args), inputs=c.args)
             trace.append({"name": c.name, "args": c.args, "result": result})
             messages.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": result})
     # loop limit: never leave the driver hanging; hand over to a human deterministically
     tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "Assistant could not finish within its step limit."})
-    return AgentReply(FALLBACK, trace, MAX_STEPS)
+    return AgentReply(FALLBACK, trace, MAX_STEPS, action, source)

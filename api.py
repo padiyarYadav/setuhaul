@@ -85,7 +85,7 @@ if os.path.isdir(os.path.join(UI_DIR, "static")):
 @functools.lru_cache(maxsize=1)
 def _openrouter(api_key: str, model: str) -> LLM:
     from llm_openrouter import OpenRouterLLM   # imported lazily: the tests and a model-less start do not need httpx
-    return OpenRouterLLM(api_key, model)
+    return OpenRouterLLM(api_key, model, nba_model=os.environ.get("OPENROUTER_NBA_MODEL") or None)   # the next-best-action step: the cheapest model
 
 
 def get_llm() -> LLM:

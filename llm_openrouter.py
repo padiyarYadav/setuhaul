@@ -46,10 +46,11 @@ def _budget_from_env() -> int:
 
 class OpenRouterLLM:
     def __init__(self, api_key: str, model: str, *, client: httpx.Client | None = None, max_total_tokens: int | None = None,
-                 timeout_s: float = 30.0, max_output_tokens: int = 500, sleep=time.sleep):
+                 timeout_s: float = 30.0, max_output_tokens: int = 500, sleep=time.sleep, nba_model: str | None = None):
         if not api_key or not model:
             raise ValueError("api key and model are required")
         self._key, self.model = api_key, model
+        self.nba_model = nba_model
         self._client = client or httpx.Client(timeout=timeout_s)
         self._max_out = max_output_tokens
         self._budget = _budget_from_env() if max_total_tokens is None else max_total_tokens
@@ -99,11 +100,16 @@ class OpenRouterLLM:
                 for s in schemas]
 
     # -- the call -----------------------------------------------------------------------------------------------------
-    def complete(self, messages: list[dict], tools: list[dict]) -> AssistantTurn:
-        payload = {"model": self.model, "messages": self._to_wire(messages), "tools": self._tools(tools), "temperature": 0,
-                   "max_tokens": self._max_out}
+    supports_nba = True
+
+    def complete(self, messages: list[dict], tools: list[dict], *, purpose: str | None = None, max_tokens: int | None = None) -> AssistantTurn:
+        model = (self.nba_model or self.model) if purpose == "nba" else self.model        # the decision step uses the cheapest model
+        out_cap = min(max_tokens, self._max_out) if max_tokens else self._max_out         # and a hard cap on its output
+        payload = {"model": model, "messages": self._to_wire(messages), "temperature": 0, "max_tokens": out_cap}
+        if tools:
+            payload["tools"] = self._tools(tools)
         body = json.dumps(payload)
-        reserved = len(body) // 3 + self._max_out          # rough upper estimate: about 3 characters per token, plus the reply
+        reserved = len(body) // 3 + out_cap          # rough upper estimate: about 3 characters per token, plus the reply
         self._reserve(reserved)
         try:
             resp = self._post(body)

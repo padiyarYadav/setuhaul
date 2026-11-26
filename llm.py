@@ -20,7 +20,9 @@ class AssistantTurn:
 
 
 class LLM(Protocol):
-    def complete(self, messages: list[dict], tools: list[dict]) -> AssistantTurn: ...
+    """`purpose='nba'` marks the next-best-action decision step: no tools, a tiny output cap, the cheapest model. An implementation that does not take these
+    keywords simply has no decision step (supports_nba absent or False) and the agent then uses its default action."""
+    def complete(self, messages: list[dict], tools: list[dict], *, purpose: str | None = None, max_tokens: int | None = None) -> AssistantTurn: ...
 
 
 class NotConfigured(RuntimeError):
@@ -32,8 +34,15 @@ class FakeLLM:
     """Scripted model for tests. Each script item is an AssistantTurn or a function(messages) -> AssistantTurn."""
     script: list
     calls: list = field(default_factory=list)   # the messages seen on each call, for assertions
+    nba: list = field(default_factory=list)     # scripted next-best-action decisions (names); when empty the decision is OFFER_SLOTS so older scripts see every tool
+    nba_calls: list = field(default_factory=list)
+    supports_nba = True
 
-    def complete(self, messages: list[dict], tools: list[dict]) -> AssistantTurn:
+    def complete(self, messages: list[dict], tools: list[dict], *, purpose: str | None = None, max_tokens: int | None = None) -> AssistantTurn:
+        if purpose == "nba":   # the decision step has its own script and never consumes the conversation script
+            self.nba_calls.append({"messages": [dict(m) for m in messages], "max_tokens": max_tokens})
+            action = self.nba.pop(0) if self.nba else "OFFER_SLOTS"
+            return AssistantTurn(text='{"next_best_action": "%s"}' % action)
         self.calls.append([dict(m) for m in messages])
         if not self.script:
             return AssistantTurn(text="(fake model has no more scripted turns)")

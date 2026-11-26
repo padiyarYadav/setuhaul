@@ -9,6 +9,7 @@ from datetime import datetime
 import agent
 import capacity
 import chat_store
+import claims
 import db
 import guardrails
 import status as status_mod
@@ -64,6 +65,18 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
         res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
         if "error" in res:
             log.error("escalation after a failed turn also failed: %s", res["error"])
+    if status == "ok" and reply is not None:
+        # claim versus action: the reply may not say something happened unless a tool succeeded (or the records already say so)
+        try:
+            bad = claims.unsupported(reply_text, reply.tool_trace, conn, driver_id, now, thread_id)
+        except sqlite3.Error as e:
+            bad = []
+            log.error("claim check failed: %s", type(e).__name__)
+        if bad:
+            chat_store.system_log(conn, thread_id, "claim_blocked", {"claims": bad, "message_id": ref}, now)
+            what = {"held": "hold a slot", "booked": "book or confirm it (only the warehouse can confirm)", "requested": "send the request to the warehouse", "recorded": "record that",
+                    "escalated": "hand your case over", "done": "complete that"}
+            reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
     if status == "ok" and guardrails.promises_commercial_outcome(reply_text):
         # the model promised or waived money: only a person may. The driver gets the safe sentence instead, and the case reaches operations as a penalty dispute.
         args = {"shipment_id": (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0], "reason_code": "PENALTY_DISPUTE",

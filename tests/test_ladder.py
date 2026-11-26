@@ -282,8 +282,8 @@ def test_the_agent_loop_emits_a_span_per_model_call_and_per_tool_call(monkeypatc
     fake = FakeLLM([AssistantTurn(tool_calls=(tc("get_my_shipments", 1),)), AssistantTurn(text="You have one shipment.")])
     service.handle_chat(conn, fake, "DRV012", "hi, I'm on 9876543210", NOW, "wa-trace")
     names = [(r["type"], r["name"]) for r in rec]
-    assert names == [("chain", "chat_turn"), ("llm", "model_call"), ("tool", "get_my_shipments"), ("llm", "model_call")] or \
-           sorted(names) == sorted([("chain", "chat_turn"), ("llm", "model_call"), ("tool", "get_my_shipments"), ("llm", "model_call")])
+    expected = [("chain", "chat_turn"), ("chain", "next_best_action"), ("llm", "model_call"), ("tool", "get_my_shipments"), ("llm", "model_call")]
+    assert names == expected or sorted(names) == sorted(expected)
     assert "9876543210" not in json.dumps([r["inputs"] for r in rec], default=str)
 
 
