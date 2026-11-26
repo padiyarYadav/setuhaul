@@ -64,3 +64,7 @@ timestamps, suggested next step. A human must be able to act without re-asking t
 expired hold frees the slot | confirm after expiry fails | reschedule swap leaves exactly one current appointment |
 reefer after maintenance returns no options and escalates | driver A cannot read driver B's shipment |
 duplicate chat message is not processed twice | each stale-option case. Use a fake LLM; tests make zero paid API calls.
+
+## Auth gate and conversation key (class guidance item 1, 2026-11-26)
+A driver needs a trip in progress: a shipment whose status is in `config.active_trip_statuses()` (default IN_TRANSIT, WAITING, IN_DOCK; env SETUHAUL_ACTIVE_TRIP_STATUSES; the seed has no literal IN_PROGRESS). Login returns 403 (not 401: the credentials were right) when there is none, and so does every later /chat if the trips end mid-session.
+The login token carries a random session id (`v1.<driver>.<exp>.<session>.<hmac>`; the 4-part form stays valid, without a session). One conversation per (session, trip): `chat_store._open_thread_tx` continues the live thread of this session for the trip found by code (`trips.trip_for_message`: a shipment id the driver wrote that is theirs, else their only trip, else the session's latest thread); a thread without a session (the supplied history) is adopted once. Column `chat_threads.session_id` (sql/002_session_id.sql, idempotent, applied at every start; the supplied database file is never touched).

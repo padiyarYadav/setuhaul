@@ -97,7 +97,7 @@ function showLogin(msg, kind) {
       p.then(function (r) {
         btn.disabled = false;
         if (r.status === 200) { S.token = r.body.token; S.role = r.body.role; store("tok", S.token); store("role", S.role); route(); return; }
-        msg = r.status === 429 ? "Too many attempts. Try again in 15 minutes." : r.status === 401 ? "Those details are not right." : "Sign-in is not available right now.";
+        msg = r.status === 429 ? "Too many attempts. Try again in 15 minutes." : r.status === 401 ? "Those details are not right." : r.status === 403 ? "You have no trip in progress. Ask your carrier to start your trip." : "Sign-in is not available right now.";
         draw();
       }).catch(function () { btn.disabled = false; msg = "Cannot reach the service. Check your connection."; draw(); });
     }

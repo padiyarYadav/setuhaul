@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_DB_PATH = "data/setuhaul_work.db"
 BUSY_TIMEOUT_MS = 5000
-MIGRATIONS = [ROOT / "sql" / "001_slot_holds.sql"]
+MIGRATIONS = [ROOT / "sql" / "001_slot_holds.sql", ROOT / "sql" / "002_session_id.sql"]
 
 load_dotenv(ROOT / ".env")  # once at import; real environment variables win over .env
 
@@ -66,7 +66,19 @@ def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 def apply_migrations(conn: sqlite3.Connection) -> None:
     """Idempotent: every statement is CREATE ... IF NOT EXISTS. Work copy only."""
     for f in MIGRATIONS:
-        conn.executescript(f.read_text())
+        text = f.read_text()
+        if "ALTER TABLE" not in text:
+            conn.executescript(text)
+            continue
+        # SQLite has no 'ADD COLUMN IF NOT EXISTS': run the statements of an ALTER migration one by one and accept 'duplicate column name' (already applied).
+        # The split is on ';': an ALTER migration file must not contain ';' inside a string or a trigger body.
+        for stmt in [x.strip() for x in "\n".join(l for l in text.splitlines() if not l.strip().startswith("--")).split(";") if x.strip()]:
+            try:
+                conn.execute(stmt)
+            except sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e):
+                    raise
+        conn.commit()
 
 
 def build_from_seed(target: str | Path, seed_sql: str | Path | None = None) -> None:

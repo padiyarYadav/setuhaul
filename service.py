@@ -14,6 +14,7 @@ import guardrails
 import status as status_mod
 import tools
 import tracing
+import trips
 import ui_state
 from llm import LLM
 
@@ -22,10 +23,11 @@ PROCESSING = "Your earlier message is still being handled. Please wait a moment.
 
 
 def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, now: datetime,
-                external_message_id: str | None = None, capture: list | None = None) -> dict:
+                external_message_id: str | None = None, capture: list | None = None, session_id: str | None = None) -> dict:
     """`capture`, when given, receives the full tool trace of this turn (for the evaluation harness; the HTTP layer never passes it)."""
+    trip_id = trips.trip_for_message(conn, driver_id, text) if session_id else None   # one conversation per (session, trip); no session = the legacy per-driver thread
     state, thread_id, ref = chat_store.claim_driver_message(conn, driver_id, text, external_message_id, now,
-                                                         stale_reply=agent.FALLBACK)
+                                                         stale_reply=agent.FALLBACK, session_id=session_id, trip_id=trip_id)
     if state == "duplicate":   # a replayed message never reaches the model or the tools a second time
         return {"thread_id": thread_id, "status": "duplicate" if ref else "processing", "reply": ref or PROCESSING, "tools": []}
     try:   # no background timer exists: capacity is freed whenever the next message arrives (holds after 5 minutes, unconfirmed requests after 30)

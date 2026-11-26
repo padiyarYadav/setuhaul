@@ -11,24 +11,36 @@ def _sig(secret: str, body: str) -> str:
     return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
 
-def issue_token(driver_id: str, secret: str, now_epoch: int, ttl_seconds: int = 86400) -> str:
-    if not _ID.fullmatch(driver_id) or len(secret) < 16:
-        raise ValueError("bad driver id or AUTH_SECRET shorter than 16 characters")
-    body = f"v1.{driver_id}.{now_epoch + ttl_seconds}"
+def issue_token(driver_id: str, secret: str, now_epoch: int, ttl_seconds: int = 86400, session_id: str | None = None) -> str:
+    """`v1.<driver>.<expiry>[.<session>].<hmac>`. The session id is random and new at each login: it keys the conversation (one per session and trip)."""
+    if not _ID.fullmatch(driver_id) or len(secret) < 16 or (session_id is not None and not _ID.fullmatch(session_id)):
+        raise ValueError("bad driver id or session id, or AUTH_SECRET shorter than 16 characters")
+    body = f"v1.{driver_id}.{now_epoch + ttl_seconds}" + (f".{session_id}" if session_id else "")
     return f"{body}.{_sig(secret, body)}"
+
+
+def verify_session(token: str, secret: str, now_epoch: int) -> tuple[str, str | None] | None:
+    """(driver_id, session_id or None) if the token is genuine and unexpired, else None (never says why)."""
+    try:
+        parts = token.split(".")
+        if len(parts) not in (4, 5) or parts[0] != "v1" or len(secret) < 16:
+            return None
+        driver_id, exp, sig = parts[1], parts[2], parts[-1]
+        sid = parts[3] if len(parts) == 5 else None
+        if not _ID.fullmatch(driver_id) or not exp.isdigit() or (sid is not None and not _ID.fullmatch(sid)):
+            return None
+        body = ".".join(parts[:-1])
+        if not hmac.compare_digest(sig.encode(), _sig(secret, body).encode()):
+            return None
+        return (driver_id, sid) if int(exp) > now_epoch else None
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
 def verify_token(token: str, secret: str, now_epoch: int) -> str | None:
     """driver_id if the token is genuine and unexpired, else None (never says why)."""
-    try:
-        version, driver_id, exp, sig = token.split(".")
-        if version != "v1" or not _ID.fullmatch(driver_id) or not exp.isdigit() or len(secret) < 16:
-            return None
-        if not hmac.compare_digest(sig.encode(), _sig(secret, f"{version}.{driver_id}.{exp}").encode()):
-            return None
-        return driver_id if int(exp) > now_epoch else None
-    except (ValueError, AttributeError, TypeError):
-        return None
+    r = verify_session(token, secret, now_epoch)
+    return r[0] if r else None
 
 
 # ---- roles (warehouse, ops) and the demo one-time code ------------------------------------------------------------------------
@@ -45,6 +57,7 @@ OTP_WINDOW_S = 300
 class Principal:
     role: str       # driver | warehouse | ops
     subject: str    # driver id, or an operator label
+    session: str | None = None   # drivers only: the login session id
 
 
 def issue_role_token(role: str, subject: str, secret: str, now_epoch: int, ttl_seconds: int = 8 * 3600) -> str:
@@ -60,9 +73,9 @@ def verify_principal(token: str, secret: str, now_epoch: int) -> Principal | Non
         parts = token.split(".")
         if len(secret) < 16:
             return None
-        if parts[0] == "v1" and len(parts) == 4:
-            d = verify_token(token, secret, now_epoch)
-            return Principal("driver", d) if d else None
+        if parts[0] == "v1" and len(parts) in (4, 5):
+            r = verify_session(token, secret, now_epoch)
+            return Principal("driver", r[0], r[1]) if r else None
         if parts[0] == "v2" and len(parts) == 5:
             _, role, subject, exp, sig = parts
             if role not in ROLES or not _ID.fullmatch(subject) or not exp.isdigit():
