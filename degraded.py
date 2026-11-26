@@ -75,8 +75,8 @@ def handle(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
 def hold_actions(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
     """A pick of one of the options just shown ('Option 2', 'the second one'), answered by CODE first (the model is not asked): the screen's Select button must not depend on a model turn
     (found in a manual test: the first Select after a cancel failed with 'I have not been able to hold a slot'). Yes and no still go through the model."""
-    if not (_PICK_NUM.match(text or "") or _PICK_ORD.match(text or "")) or _live_hold_shipment(ctx):
-        return None
+    if _live_hold_shipment(ctx) or not (re.search(r"\boption\b", text or "", re.I) and _PICK_NUM.match(text or "") or _PICK_ORD.match(text or "")):
+        return None      # a bare digit ('2' as an answer to 'how many hours late?') is never a pick here: the screen sends 'Option N'; the model path still handles the rest
     trace: list[dict] = []
 
     def call(name, **args):

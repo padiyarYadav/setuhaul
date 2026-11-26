@@ -113,7 +113,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             what = {"held": "hold a slot", "booked": "book or confirm it (only the warehouse can confirm)", "requested": "send the request to the warehouse", "recorded": "record that",
                     "escalated": "hand your case over", "done": "complete that"}
             reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
-    if status == "ok" and reply is not None and "declare_eta" not in names:
+    if status == "ok" and reply is not None and not {"declare_eta", "escalate_to_human"} & set(names):
         # an 'on time' claim or a plain question never reaches declare_eta, so the cross-check would never run: if a fresh position says the truck is much later than the ETA on file,
         # the driver is told (code-built sentence, plain facts), and the ETA on file is NOT changed here (only the driver's own claim or delay moves it)
         try:

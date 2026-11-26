@@ -297,7 +297,7 @@ def tracking_sentence(conn, driver_id: str, shipment_id: str, now: datetime, cla
         return None
     fac = conn.execute("SELECT f.facility_name FROM shipments s JOIN facilities f ON f.facility_id=s.destination_facility_id WHERE s.shipment_id=?", (shipment_id,)).fetchone()
     eta = corrected or max(claimed, etamod._ceil_minute(pc.eta_arrival), now)
-    return (f"Our tracking shows you about {pc.distance_km:.0f} km from {fac[0] if fac else 'the facility'}, so we estimate you arrive at {eta:%H:%M}, not {max(claimed, now):%H:%M}. "
+    return (f"Our tracking shows you about {pc.distance_km:.0f} km from {fac[0] if fac else 'the facility'}, so our tracking suggests you arrive at {eta:%H:%M}, not {max(claimed, now):%H:%M}. "
             f"If that is wrong, tell me your real arrival time; if you need a later slot, tell me how late you will be.")
 
 
