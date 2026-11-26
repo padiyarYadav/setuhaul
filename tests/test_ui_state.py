@@ -22,7 +22,7 @@ def test_options_hold_request_and_confirmation_come_from_the_database(conn):
     assert t1["options"] and t1["hold"] is None
     assert set(t1["options"][0]) == {"number", "dock", "start", "end"}                      # no slot id ever reaches the screen
     t2 = turn(conn, "Option 1", "m2", 1, [tc("hold_option", shipment_id="SHP1012", option_number=1)], "Held for you.")
-    assert t2["options"] == [] and t2["hold"]["state"] == "HELD" and 0 < t2["hold"]["seconds_left"] <= 300
+    assert t2["options"] == [] and t2["hold"]["state"] == "HELD" and 0 < t2["hold"]["seconds_left"] <= cap.hold_ttl().total_seconds()
     assert t2["hold"]["dock"] == t1["options"][0]["dock"]
     t3 = turn(conn, "Yes, confirm it", "m3", 2, [tc("confirm_option", shipment_id="SHP1012")], "Sent.")
     assert t3["hold"]["state"] == "REQUESTED" and t3["hold"]["seconds_left"] > 25 * 60

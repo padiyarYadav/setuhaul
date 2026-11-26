@@ -22,7 +22,7 @@ def test_hold_ok_then_idempotent_replay_returns_same_hold(conn):
     r2 = hold(conn, A, slot, "k1", now=NOW + timedelta(seconds=30))
     assert r1.ok and r1.status == "HELD" and not r1.replayed
     assert r2.ok and r2.replayed and r2.hold_id == r1.hold_id
-    assert r1.expires_at == NOW + cap.HOLD_TTL
+    assert r1.expires_at == NOW + cap.hold_ttl()
     assert len(rows(conn, "SELECT 1 FROM slot_holds")) == 1
 
 
@@ -46,7 +46,7 @@ def test_expired_hold_frees_the_slot(conn):
     slot = free_slot(conn)
     assert hold(conn, A, slot, "k1").ok
     assert hold(conn, B, slot, "k2", now=NOW + timedelta(minutes=2)).reason == sc.SLOT_TAKEN
-    late = NOW + cap.HOLD_TTL                              # exactly at expiry the slot is free again
+    late = NOW + cap.hold_ttl()                              # exactly at expiry the slot is free again
     r = hold(conn, B, slot, "k3", now=late)
     assert r.ok
     assert rows(conn, "SELECT hold_status FROM slot_holds WHERE idempotency_key='k1'")[0][0] == "EXPIRED"
@@ -55,14 +55,14 @@ def test_expired_hold_frees_the_slot(conn):
 def test_replaying_an_expired_hold_key_is_hold_expired_and_gives_alternatives(conn):
     slot = free_slot(conn)
     hold(conn, A, slot, "k1")
-    r = hold(conn, A, slot, "k1", now=NOW + timedelta(minutes=6))
+    r = hold(conn, A, slot, "k1", now=NOW + cap.hold_ttl() + timedelta(minutes=1))
     assert not r.ok and r.reason == cap.HOLD_EXPIRED and r.alternatives
 
 
 def test_confirm_after_expiry_fails_with_fresh_alternatives(conn):
     slot = free_slot(conn)
     h = hold(conn, A, slot, "k1")
-    r = cap.confirm_hold(conn, driver_of(conn, A), h.hold_id, NOW + timedelta(minutes=6))
+    r = cap.confirm_hold(conn, driver_of(conn, A), h.hold_id, NOW + cap.hold_ttl() + timedelta(minutes=1))
     assert not r.ok and r.reason == cap.HOLD_EXPIRED and len(r.alternatives) > 0
     assert rows(conn, "SELECT 1 FROM appointments WHERE appointment_id LIKE 'APT-HLD-%'") == []
 

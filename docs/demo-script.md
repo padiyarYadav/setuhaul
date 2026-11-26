@@ -28,7 +28,7 @@ Driver tab DRV012 (trip SHP1012 IN_TRANSIT; a driver with only ASSIGNED, CANCELL
 
 ## Scene 2 (2:30-4:00): two trucks, one slot (points c, d, e)
 - DRV006 tab: `SHP1006: I will reach by 11:30, finish by 9 pm.` (DRV006 has two shipments, so name SHP1006). DRV012 says the same arrival. Both are shown the same first slot (D2 12:00).
-- DRV006 taps Option 1 -> amber strip "Held for you (not a booking yet)" with the 5:00 countdown. DRV012 taps Option 1 -> told the option is gone, fresh alternatives. Say: *the database transaction decided; 8 simultaneous requests are tested 30 of 30 times (evidence/integrity).*
+- DRV006 taps Option 1 -> amber strip "Held for you (not a booking yet)" with the 10:00 countdown (5:00 in a spike). DRV012 taps Option 1 -> told the option is gone, fresh alternatives. Say: *the database transaction decided; 8 simultaneous requests are tested 30 of 30 times (evidence/integrity).*
 - DRV006 taps "Yes, confirm" -> "Sent to warehouse, waiting. Not confirmed yet". Warehouse tab: the request appears (priority badge, expiry), click Confirm. DRV006 sends any message -> green strip "Confirmed by warehouse". Say: *a driver token can never confirm; roles are in the signed token.*
 
 ## Scene 3 (4:00-6:30): bad data in the supplied snapshot, three edge cases (the new scene)

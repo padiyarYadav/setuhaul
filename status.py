@@ -15,7 +15,7 @@ import tools
 
 HANDOFF_TEXT = {
     "NO_FEASIBLE_SLOT": "no safe slot was available for you", "SAFETY": "a safety concern", "PENALTY_DISPUTE": "a penalty or charge question",
-    "DRIVER_REQUEST": "your request for a person", "CONTRADICTORY_DATA": "conflicting information that needs checking",
+    "DRIVER_REQUEST": "your request for a person", "CLARIFICATION_LIMIT": "details we still need from you", "DRIVER_NO_RESPONSE": "we could not reach you after offering options", "CONTRADICTORY_DATA": "conflicting information that needs checking",
     "REGULATED_LOAD": "a regulated load", "EMERGENCY": "an emergency", "OTHER": "a case that needs a person"}
 
 
