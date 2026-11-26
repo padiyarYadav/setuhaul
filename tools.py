@@ -413,7 +413,9 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
         out["must_tell_driver"] = ["The earliest slot is being offered first to a higher-priority delivery, so these are the next best options."]
     lastn = ctx.conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (a.shipment_id,)).fetchone()
     if res.eta and lastn and (lastn["note"] or "").startswith("[POSITION]"):
-        out.setdefault("must_tell_driver", []).append(f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned.")
+        out.setdefault("must_tell_driver", []).append(
+            f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned." if options else
+            f"Our tracking gives {res.eta:%H:%M} as your arrival and no slot is available for that time, so the operations team will contact you. Nothing is promised until they do.")
     if not options:
         # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
         # when no feasible slot exists the hand-off is written here, and the model only relays it.

@@ -317,7 +317,8 @@ def test_options_after_a_position_correction_say_where_they_start(conn):
     _insert(conn, "DRV012", 26.9124 + 90 / 111.0, 75.7873, NOW)
     tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
     out = tools.call_tool(_ctx(conn, "P2"), "list_options", {"shipment_id": "SHP1012"})
-    assert any("tracking estimates" in m for m in out.get("must_tell_driver", []))
+    msgs = out.get("must_tell_driver", [])
+    assert any(("tracking estimates" in m) if out["options"] else ("no slot is available" in m) for m in msgs)
 
 
 def test_a_confirmed_slot_and_an_older_open_case_do_not_contradict(conn):
@@ -404,3 +405,54 @@ def test_a_bare_digit_is_not_a_pick_and_a_replay_adds_one_note(conn, monkeypatch
     b = service.handle_chat(conn, FakeLLM([AssistantTurn(text="Fine.")] * 2), "DRV012", "I am on time", NOW + timedelta(minutes=2), "bd-3")
     assert a["reply"] == b["reply"] or "tracking" not in b["reply"]
     assert conn.execute("SELECT count(*) FROM driver_positions WHERE driver_id='DRV012'").fetchone()[0] <= 1
+
+
+# ---- the three retest findings ----------------------------------------------------------------------------------------------------------------
+def _tc(name, i=1, **args):
+    from llm import ToolCall
+    return ToolCall(id=f"c{i}", name=name, args=args)
+
+
+def test_on_time_reply_itself_carries_the_tracking_sentence_when_the_model_called_declare_eta(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0),)), AssistantTurn(text="Thanks, your ETA is now recorded.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I am arriving on time, no changes needed", NOW, "rt-1")
+    assert re.search(r"about 1\d\d km", out["reply"]) and "tell me your real arrival time" in out["reply"] and out["reply"].count("Our tracking shows") == 1
+
+
+def test_a_reply_that_already_has_the_distance_is_not_repeated(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0),)),
+                    AssistantTurn(text="Our tracking shows you about 130 km away, so we estimate a later arrival. Tell me your real time.")])
+    out = service.handle_chat(conn, fake, "DRV012", "on time", NOW, "rt-2")
+    assert out["reply"].count("km") == 1
+
+
+def test_no_slot_reply_does_not_say_options_start_from(conn):
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
+    conn.execute("UPDATE appointment_slots SET slot_status='BLOCKED' WHERE slot_status='OPEN'") if False else None
+    # a latest_finish that no slot can meet leaves no option
+    out = tools.call_tool(_ctx(conn, "NS1"), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0, "latest_finish": "11:00"})
+    res = tools.call_tool(_ctx(conn, "NS2"), "list_options", {"shipment_id": "SHP1012"})
+    text = " ".join(res.get("must_tell_driver", []))
+    assert not res["options"] and res.get("escalated")
+    assert "These options start from" not in text and "no slot is available" in text and "operations team will contact you" in text
+
+
+def test_status_is_low_confidence_when_tracking_disagrees(conn):
+    import status
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    last = status.shipment_status(conn, "DRV012", "SHP1012", NOW, "T")[-1]
+    assert "LOW confidence" in last and "high confidence" not in last.lower() and "disagrees" in last
+
+
+def test_no_slot_turn_adds_the_ops_will_contact_sentence_when_the_model_drops_it(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0, latest_finish="11:00"),)),
+                    AssistantTurn(tool_calls=(_tc("list_options", 2, shipment_id="SHP1012"),)), AssistantTurn(text="Let me check.")])
+    out = service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, "ns-9")
+    assert "operations team will contact you" in out["reply"] and "These options start from" not in out["reply"]
