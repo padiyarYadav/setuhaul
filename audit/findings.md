@@ -57,3 +57,14 @@ Overlapping time windows on a dock (the `UNIQUE (dock_id, slot_start_ts, slot_en
 - [ ] `[11]` CON005 and OM004 rows
 - [ ] `[07]` ORIGINAL_PLAN rows from `v_latest_eta`
 - [ ] `[01]` and `[09]` clean results
+
+## Class guidance item 6: bad data (2026-11-26). Findings BEFORE any fix
+SQL: `scripts/audit_bad_data.py` (pre-written, read-only, run on a copy of the seed). Raw output: evidence/01-data-audit/14-bad-data-class-guidance.txt.
+1. **Two shipments sharing one confirmed slot: 0 rows** (Q1 and Q1b, with and without `is_current`). The supplied unique index `one active appointment per slot` makes it impossible in this snapshot, so the premise only happens if another system writes around the index. We do not invent it.
+2. **Two PENDING_CONFIRMATION rows** (Q2): APT1013A (SHP1013, D2 11:00, booked 09:32) and APT1014A (SHP1014, D1 11:00, booked 09:52). At the snapshot time 10:15 with the 30-minute rule: APT1013A LAPSED at 10:02 (13 minutes ago), APT1014A still live until 10:22.
+   - APT1014A also cannot work as booked: the load is 21,000 kg and D1 limits 20,000 kg (DOCK_WEIGHT_LIMIT), the shipment is CRITICAL priority, ETA 11:25 is after the slot start 11:00.
+   - APT1013A: the truck can reach the dock at 11:15, the slot starts 11:00 (arrives after the start).
+3. **Confirmed appointments on a dock with an event overlapping the slot** (Q3): APT1005 (SHP1005, HIGH, D3 09:00-10:00) vs DEVT001 BREAKDOWN 09:15-13:00: the slot is dead, and the 20,500 kg load exceeds D3's 20,000 kg limit anyway (two independent reasons). APT1004 (SHP1004, D2 09:00-10:00) overlaps DEVT003 CAPACITY_REDUCTION 08:00-09:20: not a blocking event, but the slot is also taken by spillover (item 4).
+4. **Spillover collisions** (feasibility with the appointment ignored, at 10:15): APT1004 on D2 09:00 is taken because APT1002 (SHP1002, IN_PROGRESS since 08:00, 70 minutes to unload) runs into SLOT-JAI-016; APT1017 on D1 12:00 is taken because the pending APT1014A (75 minutes) on the previous slot runs into SLOT-JAI-005. Two promises that cannot both be kept in full, although the unique index sees nothing wrong.
+5. **Clean**: no overlapping slots with two active appointments (Q4), no shipment with two current appointments (Q5), no appointment on a blocked slot, no appointment at the wrong facility (Q8), none for cancelled or completed shipments (Q9).
+Candidate selling-point edge cases (to choose together): (a) the lapsed pending request that still occupies a slot (APT1013A); (b) a pending request on a dock the load can never use (APT1014A, CRITICAL); (c) a confirmed appointment on a broken, overweight dock (APT1005); (d) the spillover collision pair (APT1002/APT1004, APT1014A/APT1017).

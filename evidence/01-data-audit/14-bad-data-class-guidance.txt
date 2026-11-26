@@ -1,0 +1,28 @@
+
+## Q1 slots with >1 ACTIVE appointment (is_current=1, CONFIRMED/PENDING/IN_PROGRESS)  -> 0 row(s)
+
+## Q1b slots with >1 appointment of ANY non-cancelled status, ignoring is_current  -> 0 row(s)
+
+## Q2 PENDING_CONFIRMATION rows  -> 2 row(s)
+   ('APT1013A', 'SHP1013', 'SLOT-JAI-018', 1, '2026-08-04T09:32', None, '2026-08-04T11:00', 'DOCK-JAI-D2')
+   ('APT1014A', 'SHP1014', 'SLOT-JAI-004', 1, '2026-08-04T09:52', None, '2026-08-04T11:00', 'DOCK-JAI-D1')
+
+## Q3 active appointments on a dock with a blocking event overlapping the slot  -> 2 row(s)
+   ('APT1004', 'SHP1004', 'CONFIRMED', 'DOCK-JAI-D2', '2026-08-04T09:00', '2026-08-04T10:00', 'DEVT003', 'CAPACITY_REDUCTION', '2026-08-04T08:00', '2026-08-04T09:20')
+   ('APT1005', 'SHP1005', 'CONFIRMED', 'DOCK-JAI-D3', '2026-08-04T09:00', '2026-08-04T10:00', 'DEVT001', 'BREAKDOWN', '2026-08-04T09:15', '2026-08-04T13:00')
+
+## Q4 two active appointments on OVERLAPPING slots of the same dock  -> 0 row(s)
+
+## Q5 shipments with >1 current active appointment  -> 0 row(s)
+
+## Q6 dock events  -> 3 row(s)
+   ('DEVT001', 'DOCK-JAI-D3', 'BREAKDOWN', '2026-08-04T09:15', '2026-08-04T13:00', 'Hydraulic dock leveller failure')
+   ('DEVT002', 'DOCK-JAI-D5', 'MAINTENANCE', '2026-08-04T18:00', '2026-08-04T22:00', 'Planned refrigeration power maintenance')
+   ('DEVT003', 'DOCK-JAI-D2', 'CAPACITY_REDUCTION', '2026-08-04T08:00', '2026-08-04T09:20', 'Unload overrun from prior shift reduced turnover speed')
+
+## Q7 appointment_slots columns  -> 1 row(s)
+   ('slot_id,facility_id,dock_id,slot_start_ts,slot_end_ts,slot_status,block_reason,created_at',)
+
+## Q8 appointments whose slot belongs to a different facility than the shipment's destination  -> 0 row(s)
+
+## Q9 active appointments for shipments that are CANCELLED/COMPLETED  -> 0 row(s)
