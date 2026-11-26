@@ -22,6 +22,7 @@ import tools
 
 _ORD = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
 # a pick is ONLY a short message that is nothing but the pick: "2", "option 2", "the second one", "option 2 please". "wait a second", "no, option 2 is bad", "option 1 yes" are not picks.
+_ON_TIME = re.compile(r"\b(?:on\s+time|on\s+schedule|no\s+delays?|no\s+changes?(?:\s+needed)?)\b", re.I)
 _PICK_NUM = re.compile(r"^\s*(?:option\s*)?([1-5])\s*(?:please|pls)?\s*[.!]?\s*$", re.I)
 _PICK_ORD = re.compile(r"^\s*(?:the\s+)?(first|second|third|1st|2nd|3rd)(?:\s+(?:one|option|slot))?\s*(?:please|pls)?\s*[.!]?\s*$", re.I)
 SAFETY_TEXT = tools.SAFETY_MESSAGE
@@ -53,6 +54,16 @@ def _live_hold_shipment(ctx: tools.ToolContext) -> str | None:
     return r["shipment_id"] if r else None
 
 
+_NEGATED = re.compile(r"\b(?:not|never|cannot|can't|won't|wont|isn't|aren't|wasn't|n't)\b.{0,20}\bon\s+(?:time|schedule)\b|\b(?:can|could|may|might)\s+(?:not|no)\b", re.I)
+_ASKS = re.compile(r"\b(?:slot|slots|later|after|earlier|before|reschedul\w*|change\s+my|dock|appointment|but|however|except|although)\b|\?", re.I)
+
+
+def _is_plain_on_time(text: str | None) -> bool:
+    """Only a message that says nothing but 'I am on time / no changes': any negation ('not on time', 'won't be on time'), delay word, number, request about slots, or 'but' goes to the model."""
+    t = text or ""
+    return bool(t) and len(t) <= 120 and bool(_ON_TIME.search(t)) and not (nba._LATE_WORDS.search(t) or _NEGATED.search(t) or _ASKS.search(t))
+
+
 def handle(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
     """(reply, tool trace) for a message the code can answer alone, else None."""
     cls = guardrails.classify_escalation(text)
@@ -69,6 +80,11 @@ def handle(ctx: tools.ToolContext, text: str) -> tuple[str, list[dict]] | None:
     if cls == "PENALTY_DISPUTE":
         call("escalate_to_human", reason_code="PENALTY_DISPUTE", shipment_id=None, summary="Penalty or compensation raised while the assistant was unavailable: " + redact.mask_phones_in_text(text)[:200])
         return PENALTY_TEXT, trace
+    if _is_plain_on_time(text) and not _live_hold_shipment(ctx):
+        # 'I am arriving on time' with no model: acknowledged in code, with the tracking cross-check (the same code path as the model-on reply: tools.focus_tracking_note)
+        note = tools.focus_tracking_note(ctx.conn, ctx.driver_id, ctx.thread_id, ctx.now)
+        trace.append({"name": "ack_on_time", "args": {}, "result": {"tracking_note": bool(note)}, "by": "degraded"})
+        return "Thanks, noted. " + (note if note else "Your arrival time on file is unchanged."), trace
     return actions(ctx, text, call, trace)
 
 

@@ -30,16 +30,7 @@ PROCESSING = "Your earlier message is still being handled. Please wait a moment.
 
 
 def tracking_note(conn, driver_id: str, thread_id: str, now: datetime) -> str | None:
-    """The cross-check sentence for the driver's current trip (fleet.py), or None. Reads and, in the demo, adds one simulated point; never chooses or moves a slot."""
-    th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=? AND driver_id=?", (thread_id, driver_id)).fetchone()
-    sid = th["shipment_id"] if th and th["shipment_id"] else None
-    if sid is None:
-        sh = next((r for r in fleet.tracked_shipments(conn) if r["driver_id"] == driver_id), None)
-        sid = sh["shipment_id"] if sh else None
-    if sid is None:
-        return None
-    fleet.ensure_driver_position(conn, driver_id, now)
-    return tools.tracking_sentence(conn, driver_id, sid, now, sc.effective_eta(conn, sid)[0])
+    return tools.focus_tracking_note(conn, driver_id, thread_id, now)
 
 
 def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, now: datetime,
@@ -115,21 +106,21 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                     "escalated": "hand your case over", "done": "complete that"}
             reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
     if status == "ok" and reply is not None:
-        # the model was told to relay the tracking sentence (must_tell_driver) but small models drop it: when a tool produced one and the reply carries no distance, the system adds it
-        owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m.startswith("Our tracking")]
-        for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta) and the no-slot sentence (list_options)
-            missing = ("operations team" not in reply_text) if m.startswith("Our tracking gives") else (not re.search(r"about \d+ km", reply_text))
+        # the model was told to relay the tracking sentences (must_tell_driver) but small models drop them: when a tool produced one the reply lacks, the system adds it
+        owed = [m for t in reply.tool_trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and m.startswith(("Our tracking", tools.NO_SLOT_SENTENCE[:30]))]
+        for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta), then the no-slot sentence (list_options)
+            missing = (not re.search(r"\b(operations|ops)\b.{0,40}\bcontact", reply_text, re.I | re.S)) if m.startswith(tools.NO_SLOT_SENTENCE[:30]) else (not re.search(r"about \d+ km", reply_text))
             if missing:
                 reply_text = reply_text.rstrip() + "\n\n" + m
-    if status == "ok" and reply is not None and not {"declare_eta", "escalate_to_human"} & set(names):
-        # an 'on time' claim or a plain question never reaches declare_eta, so the cross-check would never run: if a fresh position says the truck is much later than the ETA on file,
-        # the driver is told (code-built sentence, plain facts), and the ETA on file is NOT changed here (only the driver's own claim or delay moves it)
-        try:
-            note = tracking_note(conn, driver_id, thread_id, now)
-            if note:
-                reply_text = reply_text.rstrip() + "\n\n" + note
-        except sqlite3.Error as e:
-            log.error("tracking note failed: %s", type(e).__name__)
+        if not owed and "escalate_to_human" not in names:
+            # an 'on time' claim or a plain question: the model may call declare_eta with the ETA on file (ignored: not the driver's words) or no tool at all, so no sentence was produced.
+            # If a fresh position says the truck is much later than the ETA on file, the driver is told; the ETA on file is NOT changed here (only the driver's own claim or delay moves it)
+            try:
+                note = tracking_note(conn, driver_id, thread_id, now)
+                if note and not re.search(r"about \d+ km", reply_text):
+                    reply_text = reply_text.rstrip() + "\n\n" + note
+            except sqlite3.Error as e:
+                log.error("tracking note failed: %s", type(e).__name__)
     if status == "ok" and guardrails.promises_commercial_outcome(reply_text):
         # the model promised or waived money: only a person may. The driver gets the safe sentence instead, and the case reaches operations as a penalty dispute.
         args = {"shipment_id": (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0], "reason_code": "PENALTY_DISPUTE",

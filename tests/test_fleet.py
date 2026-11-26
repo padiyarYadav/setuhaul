@@ -318,7 +318,7 @@ def test_options_after_a_position_correction_say_where_they_start(conn):
     tools.call_tool(_ctx(conn), "declare_eta", {"shipment_id": "SHP1012", "delay_minutes": 0})
     out = tools.call_tool(_ctx(conn, "P2"), "list_options", {"shipment_id": "SHP1012"})
     msgs = out.get("must_tell_driver", [])
-    assert any(("tracking estimates" in m) if out["options"] else ("no slot is available" in m) for m in msgs)
+    assert any(("tracking estimates" in m) if out["options"] else ("no slot is available" in m.lower()) for m in msgs)
 
 
 def test_a_confirmed_slot_and_an_older_open_case_do_not_contradict(conn):
@@ -438,7 +438,7 @@ def test_no_slot_reply_does_not_say_options_start_from(conn):
     res = tools.call_tool(_ctx(conn, "NS2"), "list_options", {"shipment_id": "SHP1012"})
     text = " ".join(res.get("must_tell_driver", []))
     assert not res["options"] and res.get("escalated")
-    assert "These options start from" not in text and "no slot is available" in text and "operations team will contact you" in text
+    assert "These options start from" not in text and "no slot is available" in text.lower() and "operations team will contact you" in text
 
 
 def test_status_is_low_confidence_when_tracking_disagrees(conn):
@@ -464,4 +464,69 @@ def test_a_replayed_message_returns_the_stored_reply_with_one_tracking_sentence(
     a = service.handle_chat(conn, mk(), "DRV012", "I am on time", NOW, "rp-1")
     b = service.handle_chat(conn, mk(), "DRV012", "I am on time", NOW, "rp-1")
     assert b["reply"].count("Our tracking") == 1 and a["reply"].count("Our tracking") == 1
+    assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1
+
+
+def _count(text, phrase):
+    return len(re.findall(phrase, text, re.I))
+
+
+def test_no_slot_reply_has_one_ops_sentence_one_tracked_time_and_no_plan_promise(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", delay_minutes=0, latest_finish="11:00"),)),
+                    AssistantTurn(tool_calls=(_tc("list_options", 2, shipment_id="SHP1012"),)),
+                    AssistantTurn(text="The operations team will contact you about a slot.")])           # the model already says the ops sentence
+    out = service.handle_chat(conn, fake, "DRV012", "Can I get a slot, I must finish by 11?", NOW, "ns-10")
+    r = out["reply"]
+    assert _count(r, r"operations team will contact") == 1 and _count(r, r"Our tracking shows") == 1
+    assert "I will plan slots" not in r and "These options start from" not in r
+
+
+def test_on_time_with_the_model_calling_declare_eta_with_the_eta_on_file_still_gets_the_sentence(conn):
+    import service
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", stated_eta="11:10"),)), AssistantTurn(text="You are currently expected to arrive at 11:10.")])
+    out = service.handle_chat(conn, fake, "DRV012", "I am arriving on time, no changes needed", NOW, "ot-9")
+    assert re.search(r"about 1\d\d km", out["reply"]) and "real arrival time" in out["reply"]
+
+
+def test_on_time_with_no_model_gets_the_same_sentence_from_code(conn):
+    import service
+    from llm import UnavailableLLM
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    out = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW, "ot-off")
+    assert out["tools"] == ["degraded:ack_on_time"] and re.search(r"about 1\d\d km", out["reply"]) and "real arrival time" in out["reply"]
+    assert conn.execute("SELECT count(*) FROM driver_exceptions WHERE driver_id='DRV012' AND exception_status='ESCALATED'").fetchone()[0] == 0     # no pointless hand-off
+
+
+def test_a_late_message_is_not_taken_for_on_time_with_no_model(conn):
+    import service
+    from llm import UnavailableLLM
+    out = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am not on time, 90 minutes late", NOW, "ot-late")
+    assert out["tools"] != ["degraded:ack_on_time"]
+
+
+@pytest.mark.parametrize("text", ["I am not on time", "won't be on time", "cannot be on time", "no delay but my truck broke", "no changes needed, but can I get a later slot?",
+                                  "on time? or should I change my appointment", "I can't make it on schedule"])
+def test_negations_and_requests_are_not_taken_for_on_time(text):
+    import degraded
+    assert not degraded._is_plain_on_time(text)
+
+
+@pytest.mark.parametrize("text", ["I am arriving on time, no changes needed", "on time", "Everything is on schedule"])
+def test_plain_on_time_messages_are_recognised(text):
+    import degraded
+    assert degraded._is_plain_on_time(text)
+
+
+def test_on_time_never_moves_the_eta_on_file_and_replays_once_with_no_model(conn):
+    import service
+    from llm import UnavailableLLM
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    before = conn.execute("SELECT count(*) FROM eta_updates").fetchone()[0]
+    a = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW, "off-1")
+    b = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW, "off-1")
+    assert conn.execute("SELECT count(*) FROM eta_updates").fetchone()[0] == before
+    assert a["reply"].count("Our tracking") == 1 and b["reply"].count("Our tracking") == 1
     assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1

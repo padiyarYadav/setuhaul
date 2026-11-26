@@ -2,12 +2,12 @@
 
 **Date**: 2026-11-27 | scripted model, copy of the DB, SIMULATED position 130 km from Jaipur, demo clock 10:15 (`python scripts/tracking_replies_demo.py --write`)
 
-### 1. 'I am arriving on time' (the model forgot to mention the tracking)
+### 1. 'I am arriving on time' (model ON: it answers from the ETA on file and drops the tracking)
 
 ```
-Thanks, noted.
+You are currently expected to arrive at 11:10.
 
-Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so we estimate you arrive at 13:31, not 10:15. I will plan slots from 13:31. If that is wrong, tell me your real arrival time.
+Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so our tracking suggests you arrive at 13:31, not 11:10. If that is wrong, tell me your real arrival time; if you need a later slot, tell me how late you will be.
 ```
 
 ### 2. A delay when no slot can be offered
@@ -15,9 +15,9 @@ Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so
 ```
 Let me check.
 
-Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so we estimate you arrive at 13:32, not 10:16. I will plan slots from 13:32. If that is wrong, tell me your real arrival time.
+Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so we estimate you arrive at 13:32, not 10:16. If that is wrong, tell me your real arrival time.
 
-Our tracking gives 13:32 as your arrival and no slot is available for that time, so the operations team will contact you. Nothing is promised until they do.
+No slot is available for that time, so the operations team will contact you. Nothing is promised until they do.
 ```
 
 ### 3. 'What is my status?'
@@ -26,6 +26,12 @@ Our tracking gives 13:32 as your arrival and no slot is available for that time,
 You have no active appointment right now. Your earlier one (Dock D1, 10:00 to 11:00) is cancelled.
 Your case is with the operations team (no safe slot was available for you). A person will follow up. No slot is promised until they do.
 Your ETA on file is 13:32 (estimated from your tracked position; it differs from what you told us, low confidence).
+```
+
+### 4. 'I am arriving on time' with the model OFF (code path: degraded.handle -> tools.focus_tracking_note)
+
+```
+Thanks, noted. Our tracking shows you about 130 km from SetuHaul Jaipur Distribution Centre, so our tracking suggests you arrive at 13:34, not 11:10. If that is wrong, tell me your real arrival time; if you need a later slot, tell me how late you will be.
 ```
 
 ## Why it matters

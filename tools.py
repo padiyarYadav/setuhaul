@@ -290,6 +290,23 @@ def get_shipment_context(ctx: ToolContext, a: ShipmentArgs) -> dict:
             "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
 
 
+NO_SLOT_SENTENCE = "No slot is available for that time, so the operations team will contact you. Nothing is promised until they do."
+
+
+def focus_tracking_note(conn, driver_id: str, thread_id: str, now: datetime) -> str | None:
+    """The cross-check sentence for the driver's current trip (the thread's shipment, else their tracked one), or None. In the demo it adds ONE simulated point; it never chooses or moves a slot
+    or the ETA on file. Used by the chat service (model on) and by the code-only paths (model off)."""
+    th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=? AND driver_id=?", (thread_id, driver_id)).fetchone()
+    sid = th["shipment_id"] if th and th["shipment_id"] else None
+    if sid is None:
+        sh = next((r for r in fleet.tracked_shipments(conn) if r["driver_id"] == driver_id), None)
+        sid = sh["shipment_id"] if sh else None
+    if sid is None:
+        return None
+    fleet.ensure_driver_position(conn, driver_id, now)
+    return tracking_sentence(conn, driver_id, sid, now, sc.effective_eta(conn, sid)[0])
+
+
 def tracking_sentence(conn, driver_id: str, shipment_id: str, now: datetime, claimed: datetime, corrected: datetime | None = None) -> str | None:
     """Code-built: when a FRESH position says the truck arrives LATER than `claimed` by more than the threshold, one plain sentence with the distance and the position-based time. Else None."""
     pc = fleet.position_check(conn, driver_id, shipment_id, claimed, now)
@@ -330,7 +347,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
             if est.mismatch and pc is not None and est.eta != claimed:
                 fac = ctx.conn.execute("SELECT f.facility_name FROM shipments s JOIN facilities f ON f.facility_id=s.destination_facility_id WHERE s.shipment_id=?", (a.shipment_id,)).fetchone()
                 position_note = (f"Our tracking shows you about {pc.distance_km:.0f} km from {fac[0] if fac else 'the facility'}, so we estimate you arrive at {est.eta:%H:%M}, not {claimed:%H:%M}. "
-                                 f"I will plan slots from {est.eta:%H:%M}. If that is wrong, tell me your real arrival time.")
+                                 f"If that is wrong, tell me your real arrival time.")
         chat_store.set_thread(ctx.conn, ctx.thread_id, shipment_id=a.shipment_id, intent="REPORT_DELAY")
         prior = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
         if est.eta is None and ignored_stated and delay_minutes is None:
@@ -417,7 +434,7 @@ def list_options(ctx: ToolContext, a: ShipmentArgs) -> dict:
         if options:
             out.setdefault("must_tell_driver", []).append(f"These options start from {res.eta:%H:%M}, the arrival time our tracking estimates, not from the delay you mentioned.")
         else:
-            position_no_slot = f"Our tracking gives {res.eta:%H:%M} as your arrival and no slot is available for that time, so the operations team will contact you. Nothing is promised until they do."
+            position_no_slot = NO_SLOT_SENTENCE
     if not options:
         # Found in the first real ladder run (L6): the model said 'I will escalate this' and never called the tool. Rule 8 is enforced in code:
         # when no feasible slot exists the hand-off is written here, and the model only relays it.
