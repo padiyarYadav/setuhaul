@@ -11,13 +11,13 @@ The database is created from the committed seed on first start. /health reveals 
 import functools
 import hmac
 import logging
-from datetime import datetime
 import os
 import re
 import secrets
 import sqlite3
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -30,12 +30,13 @@ import config
 import console
 import db
 import ratelimit
-import reconcile
 import fleet
 import ladder
+import reconcile
 import redact
 import service
 import trips
+import ui_state
 from llm import LLM, NotConfigured, UnavailableLLM
 
 log = logging.getLogger("setuhaul.api")
@@ -289,6 +290,13 @@ def driver_position(body: PositionIn, p: auth.Principal = Depends(current_sessio
         conn.close()
     log.info("position accepted lat~%s lon~%s", fleet.log_round(body.lat), fleet.log_round(body.lon))
     return {"ok": True}
+
+
+@app.get("/driver/state")
+def driver_state(p: auth.Principal = Depends(current_session)):
+    """What the driver screen polls (about every 15 s): the live hold, the request waiting for the warehouse, or the confirmed slot. Read from the database for the token's driver only;
+    no model, no side effects, nothing is marked read."""
+    return {"hold": _conn_call(ui_state.hold_state, p.subject, clock.now())}
 
 
 @app.post("/chat")

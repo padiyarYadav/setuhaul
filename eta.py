@@ -85,6 +85,11 @@ def parse_delay_minutes(text: str) -> int | None:
     return int(round(found[0]))
 
 
+def _ceil_minute(t: datetime) -> datetime:
+    t0 = t.replace(second=0, microsecond=0)
+    return t0 if t0 == t else t0 + timedelta(minutes=1)
+
+
 def apply_position(est: EtaEstimate, pc, now: datetime) -> EtaEstimate:
     """Cross-check a revised ETA against the driver's position (class guidance item 8). `pc` is a fleet.PositionEta or None. Only the ETA, its CONFIDENCE and a MISMATCH flag change; this
     never selects, holds or moves a slot (the scheduler and the capacity layer do not import fleet.py).
@@ -98,7 +103,7 @@ def apply_position(est: EtaEstimate, pc, now: datetime) -> EtaEstimate:
     if not pc.fresh:
         return EtaEstimate(est.eta, "LOW", est.basis + " | the position is stale, so the claim could not be checked", est.question, False)
     if pc.mismatch:
-        corrected = max(est.eta, pc.eta_arrival, now) if pc.gap_min > 0 else est.eta
+        corrected = max(est.eta, _ceil_minute(pc.eta_arrival), now) if pc.gap_min > 0 else est.eta     # whole minutes: the stored time has no fraction, so a replay compares equal (idempotency)
         how = "corrected to the position-based arrival" if corrected != est.eta else "kept (the position says earlier, which never moves an ETA earlier)"
         return EtaEstimate(corrected, "LOW", est.basis + f" | MISMATCH: the position is {abs(pc.gap_min)} min {'later' if pc.gap_min > 0 else 'earlier'} than the claim; ETA {how}", est.question, True)
     return EtaEstimate(est.eta, "LOW" if est.confidence == "LOW" else "HIGH", est.basis + " | the position agrees with the claim", est.question, False)

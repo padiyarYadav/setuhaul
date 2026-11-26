@@ -52,13 +52,21 @@ def shipment_status(conn: sqlite3.Connection, driver_id: str, shipment_id: str, 
         lines.append(f"{_slot(hold)} is held for you until {_hm(hold['hold_expires_at'])}. It is NOT booked until you confirm and the warehouse accepts.")
     ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id="status")
     lines += tools._appointment_problems(ctx, shipment_id)
-    ho = conn.execute("SELECT description FROM driver_exceptions WHERE driver_id=? AND shipment_id=? AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1",
+    ho = conn.execute("SELECT description, reported_at FROM driver_exceptions WHERE driver_id=? AND shipment_id=? AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1",
                       (driver_id, shipment_id)).fetchone()
-    if ho is not None:
+    newer = cur is not None and ho is not None and conn.execute("SELECT 1 FROM appointments WHERE shipment_id=? AND is_current=1 AND booked_at > ? AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')",
+                                                              (shipment_id, ho["reported_at"])).fetchone() is not None
+    if ho is not None and newer:   # a slot was booked AFTER the case was opened AND an older case is open: say both without contradicting each other
+        lines.append("Operations also has an earlier note open on your case. The slot above stands as stated; they may contact you if something needs to change.")
+    elif ho is not None:
         lines.append(f"Your case is with the operations team ({HANDOFF_TEXT.get(console._reason(ho['description']), HANDOFF_TEXT['OTHER'])}). "
                      "A person will follow up. No slot is promised until they do.")
     eta, source, conf = sc.effective_eta(conn, shipment_id)
-    lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} ({source.lower().replace('_', ' ')}, {conf.lower()} confidence).")
+    last = conn.execute("SELECT note FROM eta_updates WHERE shipment_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (shipment_id,)).fetchone()
+    if last is not None and (last["note"] or "").startswith("[POSITION]"):
+        lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} (estimated from your tracked position; it differs from what you told us, low confidence).")
+    else:
+        lines.append(f"Your ETA on file is {eta.strftime('%H:%M')} ({source.lower().replace('_', ' ')}, {conf.lower()} confidence).")
     return lines
 
 

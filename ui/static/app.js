@@ -177,6 +177,22 @@ function showChat() {
     })
       .then(function () { sending = false; sendBtn.disabled = false; input.focus(); });
   }
+  // The screen follows the database, not only the replies: a poll every 15 s picks up the warehouse's answer or an expired hold without the driver typing.
+  function holdKey(x) { return x ? x.state + "|" + x.dock + "|" + x.start : "none"; }
+  function poll() {
+    if (sending) return;
+    api("GET", "/driver/state").then(function (r) {
+      if (r.status === 403) { clearTimers(); return; }      // the trip ended or the role changed: stop asking (a 401 already signs out in api())
+      if (r.status !== 200 || sending) return;
+      var now = r.body.hold || null;
+      if (holdKey(now) === holdKey(hold)) { if (now && hold) { hold = now; drawStrip(); } return; }
+      var was = hold ? hold.state : null;
+      if (now && now.state === "CONFIRMED" && was === "REQUESTED") bubble("bot", "The warehouse has CONFIRMED your slot: Dock " + now.dock + ", " + now.start + " to " + now.end + " IST.");
+      else if (!now && (was === "REQUESTED" || was === "HELD")) bubble("bot", "Your " + (was === "HELD" ? "hold" : "request") + " is no longer active (it expired or the warehouse could not accept it). Ask me for new options.");
+      hold = now; drawStrip();
+    }).catch(function () { /* offline: the next poll tries again */ });
+  }
+  every(15000, poll);
   var quick = h("div", { class: "quick" }, ["I'm running late", "My truck broke down", "What is my appointment status?"].map(function (q) { return h("button", { class: "chip", type: "button", onclick: function () { send(q); } }, q); }));
   msgs.append(h("div", { class: "col" }, h("p", { class: "muted", style: "margin:0" }, "Tell me what happened and when you can arrive."), quick));
   var form = h("form", { class: "composer", onsubmit: function (e) { e.preventDefault(); var v = input.value; input.value = ""; send(v); } }, input, sendBtn);

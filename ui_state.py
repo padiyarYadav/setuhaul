@@ -19,9 +19,9 @@ def options_count(conn: sqlite3.Connection, thread_id: str) -> int:
     return len(chat_store.system_entries(conn, thread_id, "options_shown"))
 
 
-def structured(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: datetime, options_before: int) -> dict:
-    """{'options': [...], 'hold': {...} | None}. Options are returned only when this turn showed a new list and nothing is held yet."""
-    out: dict = {"options": [], "hold": None}
+def hold_state(conn: sqlite3.Connection, driver_id: str, now: datetime) -> dict | None:
+    """The driver's live hold, or the request waiting for the warehouse, or a confirmed hold-made slot: read from the database for the verified driver only (the screen polls this)."""
+    out: dict = {"hold": None}
     # The newest live hold or request among ALL of this driver's shipments (found by a flaky concurrency test: the thread's 'focus' shipment can lag behind the
     # shipment the driver just acted on, which hid a real hold from the screen). Every query is scoped by the verified driver id.
     hold = conn.execute("SELECT h.shipment_id AS ship, h.hold_expires_at, d.dock_code, s.slot_start_ts, s.slot_end_ts FROM slot_holds h JOIN appointment_slots s ON s.slot_id=h.slot_id "
@@ -31,7 +31,7 @@ def structured(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: da
         out["hold"] = {"state": "HELD", "shipment_id": hold["ship"], "dock": hold["dock_code"], "start": _hm(hold["slot_start_ts"]), "end": _hm(hold["slot_end_ts"]),
                        "expires_at": hold["hold_expires_at"],
                        "seconds_left": max(0, int((sc._dt(hold["hold_expires_at"]) - now).total_seconds()))}   # server clock: the browser clock may differ (demo clock)
-        return out
+        return out["hold"]
     appt = conn.execute("SELECT a.shipment_id AS ship, a.appointment_status, a.booked_at, d.dock_code, s.slot_start_ts, s.slot_end_ts FROM appointments a JOIN appointment_slots s ON s.slot_id=a.slot_id "
                         "JOIN docks d ON d.dock_id=s.dock_id JOIN shipments x ON x.shipment_id=a.shipment_id WHERE x.driver_id=? "
                         "AND a.appointment_id LIKE 'APT-HLD-%' AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED') AND s.slot_end_ts > ? "
@@ -42,6 +42,14 @@ def structured(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: da
         exp = (sc._dt(appt["booked_at"]) + cap.pending_ttl()).isoformat() if state == "REQUESTED" else None
         out["hold"] = {"state": state, "shipment_id": appt["ship"], "dock": appt["dock_code"], "start": _hm(appt["slot_start_ts"]), "end": _hm(appt["slot_end_ts"]), "expires_at": exp,
                        "seconds_left": max(0, int((sc._dt(exp) - now).total_seconds())) if exp else None}
+    return out["hold"]
+
+
+def structured(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: datetime, options_before: int) -> dict:
+    """{'options': [...], 'hold': {...} | None}. Options are returned only when this turn showed a new list and nothing is held yet."""
+    out: dict = {"options": [], "hold": hold_state(conn, driver_id, now)}
+    if out["hold"] and out["hold"]["state"] == "HELD":   # a live hold: no new cards, the strip is the next step
+        return out
     entries = [e for e in chat_store.system_entries(conn, thread_id, "options_shown")]
     if len(entries) > options_before and entries[-1].get("shipment"):
         for i, ref in enumerate(entries[-1].get("options") or [], 1):

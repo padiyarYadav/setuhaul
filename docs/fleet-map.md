@@ -11,6 +11,9 @@
 ## What the screen shows
 Two kinds of ETA: **arrives at gate** (the time the chat uses: demo clock + the delay, or distance / speed) and **done unloading** (that plus gate entry and unload buffer; the comparison is made on these so both sides carry the same buffers). The tiles On time, Late and Mismatch are exclusive and add up to Drivers tracked (a mismatch is counted only as a mismatch). Static files are served with `Cache-Control: no-cache` plus an ETag, so a rebuild is picked up by the next load.
 
+## What the driver is told
+When a position corrects a claim, `declare_eta` returns a code-built sentence the assistant must relay ("Our tracking shows you about 133 km from Jaipur, so we estimate 13:24, not 10:05 ...") and the ETA row is noted `[POSITION]`, so the status line says the ETA was estimated from the tracked position, not declared by the driver. Options after a correction say they start from that time. The driver screen polls `GET /driver/state` every 15 s (database only, no model) so a warehouse confirmation or an expired hold shows without typing.
+
 ## Data
 `driver_positions` (migration `sql/003_driver_positions.sql`, idempotent, applied on start; the supplied DB file is never edited). Latest N points per driver, pruned on write. `source` is `SIMULATED` or `DRIVER_SHARED`.
 - Simulator (`fleet.simulate`, `scripts/simulate_positions.py`): seeded and deterministic; each driver sits on the straight line from the origin city to the facility, at the point matching their declared ETA plus a seeded error (about 70% small, 20% late, 10% early). City coordinates are approximate. Everything is labelled "Simulated positions" on screen.
