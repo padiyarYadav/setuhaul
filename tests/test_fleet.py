@@ -467,9 +467,6 @@ def test_a_replayed_message_returns_the_stored_reply_with_one_tracking_sentence(
     assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1
 
 
-NOW10 = NOW
-
-
 def _count(text, phrase):
     return len(re.findall(phrase, text, re.I))
 
@@ -508,3 +505,28 @@ def test_a_late_message_is_not_taken_for_on_time_with_no_model(conn):
     from llm import UnavailableLLM
     out = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am not on time, 90 minutes late", NOW, "ot-late")
     assert out["tools"] != ["degraded:ack_on_time"]
+
+
+@pytest.mark.parametrize("text", ["I am not on time", "won't be on time", "cannot be on time", "no delay but my truck broke", "no changes needed, but can I get a later slot?",
+                                  "on time? or should I change my appointment", "I can't make it on schedule"])
+def test_negations_and_requests_are_not_taken_for_on_time(text):
+    import degraded
+    assert not degraded._is_plain_on_time(text)
+
+
+@pytest.mark.parametrize("text", ["I am arriving on time, no changes needed", "on time", "Everything is on schedule"])
+def test_plain_on_time_messages_are_recognised(text):
+    import degraded
+    assert degraded._is_plain_on_time(text)
+
+
+def test_on_time_never_moves_the_eta_on_file_and_replays_once_with_no_model(conn):
+    import service
+    from llm import UnavailableLLM
+    _insert(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW)
+    before = conn.execute("SELECT count(*) FROM eta_updates").fetchone()[0]
+    a = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW, "off-1")
+    b = service.handle_chat(conn, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW, "off-1")
+    assert conn.execute("SELECT count(*) FROM eta_updates").fetchone()[0] == before
+    assert a["reply"].count("Our tracking") == 1 and b["reply"].count("Our tracking") == 1
+    assert conn.execute("SELECT count(*) FROM chat_messages WHERE sender_type='AGENT' AND message_text LIKE '%Our tracking%'").fetchone()[0] == 1
