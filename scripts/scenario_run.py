@@ -17,7 +17,9 @@ import capacity as cap  # noqa: E402
 import chat_store  # noqa: E402
 import console  # noqa: E402
 import db  # noqa: E402
+import metrics_from_db  # noqa: E402
 import reconcile  # noqa: E402
+import replan  # noqa: E402
 import scheduler as sc  # noqa: E402
 import status  # noqa: E402
 import tools  # noqa: E402
@@ -54,6 +56,12 @@ class Driver:
         self.now = self.now + timedelta(minutes=minutes)
         self.ctx = tools.ToolContext(conn=self.conn, driver_id=self.drv, now=self.now, thread_id=self.tid, message_id=f"{self.ship}-M{self.n}",
                                      turn_key=f"{self.ship}-K{self.n}", user_text=text)
+        chat_store.add_message(self.conn, self.tid, "DRIVER", text, self.now, sender_ref=self.drv)   # the conversation is logged like a real one: the measures read it
+        return self
+
+    def replies(self, text: str):
+        """What the assistant told the driver (scripted wording, logged so clarification turns can be counted)."""
+        chat_store.add_message(self.conn, self.tid, "AGENT", text, self.now, sender_ref="assistant")
         return self
 
     def call(self, name: str, **args):
@@ -141,6 +149,9 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--edge-out", help="write the edge-case before/after section (class guidance item 6) to this file")
     ap.add_argument("--edge-only", action="store_true", help="run only the edge cases")
+    ap.add_argument("--metrics-out", help="write the judged measures of this scripted run (evidence/metrics.md)")
+    ap.add_argument("--handoff-out", help="write the one-hand-off-per-shipment-and-reason section")
+    ap.add_argument("--replan-out", help="write the facility replan section (point 7)")
     a = ap.parse_args()
     if a.edge_only:
         lines: list[str] = []
@@ -163,6 +174,7 @@ def main() -> int:
     r2 = d12.says("Tyre burst, the repair takes 40 minutes.").call("declare_eta", delay_minutes=40, delay_kind="REPAIR_ONLY")
     r3 = d12.says("About 90 minutes late in total. I must finish unloading by 9 pm.", minutes=1).call(
         "declare_eta", delay_minutes=90, delay_kind="TOTAL_DELAY", latest_finish="21:00", reason="BREAKDOWN", approximate=True)
+    d12.replies(r1["needs_clarification"])
     plan = sc._dt(conn.execute("SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1012'").fetchone()[0])
     table(["driver says", "code answers"], [
         ["I'm running late.", f"ASK: {r1['needs_clarification']}"],
@@ -230,16 +242,93 @@ def main() -> int:
     say("What the driver reads next (built from the records, in code):\n")
     say("> " + status.reply(conn, d15.drv, d15.tid, d15.now).replace("\n", "\n> ") + "\n")
 
-    # (7) the optional replan -------------------------------------------------------------------------------------------------------
-    say("## 7. Optional: a scheduling-tool replan\n")
-    say("NOT BUILT (decision 8, a stated gap): no facility-level replan or dispatch score. The offer-time priority policy (priority.py) is the only ordering logic. "
-        "This step is shown as not built, not faked.\n")
+    # (6b) one hand-off per shipment and reason -----------------------------------------------------------------------------------
+    h_start = len(OUT)
+    say("## 6b. One hand-off per shipment and reason\n")
+    say("The same driver reports the same problem again (same conversation, then a NEW conversation after the old one was handed over), and a different problem (safety) comes in.\n")
+    d15.says("My reefer is still broken, any slot at all?", minutes=2).call("list_options")
+    n15 = Driver(conn, "SHP1015", d15.now)                      # the old thread is ESCALATED: the driver gets a new one
+    n15.says("Reefer still down, I will reach by 7 pm, finish by 9 pm.", minutes=3).call("declare_eta", stated_eta="19:00", latest_finish="21:00")
+    n15.call("list_options")
+    n15.says("I also feel chest pain.", minutes=1).call("escalate_to_human", reason_code="SAFETY", summary="driver reports chest pain")
+    rows15 = conn.execute("SELECT substr(description, 2, instr(description, ']') - 2) r, count(*), group_concat(exception_id), severity_code FROM driver_exceptions "
+                          "WHERE shipment_id='SHP1015' AND exception_status='ESCALATED' AND exception_id LIKE 'EXC-%' GROUP BY r").fetchall()
+    table(["reason", "open hand-offs for SHP1015", "hand-off id", "severity"], [[r[0], r[1], r[2], r[3]] for r in rows15])
+    rec = console.handoff_detail(conn, ho["exception_id"])
+    say(f"The no-slot case was reported 3 times (twice in one conversation, once in a new one): still ONE open hand-off, refreshed {rec['record'].get('update_count', 0)} time(s) with the newest summary; "
+        "the safety report is a NEW reason, so it is a second case with its own CRITICAL severity. The first summary is kept in the record.\n")
+    handoff_lines = OUT[h_start:]
+
+    # the rest of the morning: more drivers, so the measures rest on more than a few conversations --------------------------------------
+    say("## The rest of the morning (scripted drivers, so the judged measures below are not an empty sample)\n")
+    day_rows = []
+    for ship, delay in (("SHP1007", 45), ("SHP1009", 30), ("SHP1017", 60), ("SHP1020", 50)):
+        d = Driver(conn, ship, NOW + timedelta(minutes=6))
+        d.says(f"About {delay} minutes late in total, finish by 9 pm.").call("declare_eta", delay_minutes=delay, delay_kind="TOTAL_DELAY", latest_finish="21:00")
+        lo = d.says("what can I get?", minutes=1).call("list_options")
+        if not lo.get("options"):
+            day_rows.append([ship, "no option", "hand-off to operations", ""])
+            continue
+        d.replies("Here are some options.")
+        hold = d.says("Option 1", minutes=1).call("hold_option", option_number=1)
+        if not hold.get("ok"):
+            day_rows.append([ship, f"hold refused ({hold.get('reason')})", "fresh alternatives shown", ""])
+            continue
+        conf = d.says("Yes, confirm it", minutes=1).call("confirm_option")
+        final = conf.get("status")
+        if final == "CONFIRMED_PENDING" and ship in ("SHP1007", "SHP1009"):
+            appt = conn.execute("SELECT appointment_id FROM appointments WHERE shipment_id=? AND appointment_id LIKE 'APT-HLD-%' ORDER BY rowid DESC", (ship,)).fetchone()[0]
+            console.confirm_request(conn, appt, d.now + timedelta(minutes=3))
+            final = "warehouse CONFIRMED"
+        day_rows.append([ship, f"held option 1 ({hold['option']['dock']} {hm(hold['option']['start'])})", final, f"wait {int((sc._dt(hold['option']['start']) - sc.effective_eta(conn, ship)[0]).total_seconds() // 60)} min after ETA"])
+    table(["shipment", "what happened", "outcome", "wait"], day_rows)
+
+    # (7) a facility replan: an early, a late and an unloading truck ---------------------------------------------------------------
+    r_start = len(OUT)
+    say("## 7. A facility replan: an early, a late and an unloading truck, the priority score against first come first served\n")
+    rp_path = Path(tempfile.mkdtemp(prefix="replan_")) / "rp.db"
+    db.build_from_seed(rp_path)
+    rpc = db.connect(rp_path)
+    db.apply_migrations(rpc)
+    writes = rpc.total_changes
+    fc, scr = replan.plan(rpc, "FAC-JAI-01", NOW, "fcfs"), replan.plan(rpc, "FAC-JAI-01", NOW, "score")
+    say("Facility FAC-JAI-01 at 10:15 on the supplied snapshot. Objective: less waiting for the trucks that matter most, fewer missed appointments, fewer changes to promised schedules. "
+        "A PROPOSAL: it reads structured data, writes nothing, and every change would still go through the hold, request and warehouse-confirm path.\n")
+    unl = ", ".join(f"{u['shipment_id']} (unloading since {hm(u['slot_start_ts'])}, planned to finish {u['busy_until'].strftime('%H:%M')}: a fixed task, never moved"
+                    + ("; on this snapshot that is already over at 10:15, so it blocks nothing now: shown for completeness)" if u['busy_until'] <= NOW else "; its dock stays busy until then)") for u in scr["unloading"]) or "none"
+    early = ", ".join(f"{e['shipment_id']} (ETA {e['eta'].strftime('%H:%M')}, slot {hm(e['slot_start_ts'])}: keeps its appointment)" for e in scr["early"]) or "none"
+    n_tight = len(scr["tight"])
+    say(f"- **Unloading truck (fixed):** {unl}\n- **Early truck (unchanged):** {early}\n- **Late trucks (replanned):** {scr['summary']['late_trucks']}\n"
+        f"- On time but tight (kept, not in the plan): {n_tight}. Not in the plan at all: shipments without an active appointment (finished, cancelled, not yet booked).\n")
+    say("This step is a COUNTERFACTUAL on the untouched 10:15 snapshot (a separate fresh copy), not on the database the morning above has already changed.\n")
+    by_f, by_s = {x["shipment_id"]: x for x in fc["assigned"]}, {x["shipment_id"]: x for x in scr["assigned"]}
+    fmt = lambda x: "no slot: hand-off" if not x["dock"] else f"{x['dock']} {x['start'].strftime('%H:%M')} (wait {x['wait_min']} min)"
+    why = lambda c: tools.REASON_TEXT.get(c, {"SLOT_TAKEN": "the slot is taken by a spillover or another booking"}.get(c, c))
+    table(["late truck", "score", "why its appointment fails", "first come first served", "score order"],
+          [[k, by_s[k]["score"], why(by_s[k]["why"]), fmt(by_f[k]), fmt(by_s[k])] for k in sorted(by_s, key=lambda k: -by_s[k]["score"])])
+    hp = [k for k in by_s if by_s[k]["score"] >= 200 and by_s[k]["dock"] and by_f[k]["dock"]]
+    better = [k for k in hp if by_s[k]["wait_min"] < by_f[k]["wait_min"]]
+    same = [k for k in hp if by_s[k]["wait_min"] == by_f[k]["wait_min"]]
+    worse = [k for k in hp if by_s[k]["wait_min"] > by_f[k]["wait_min"]]
+    table(["", "first come first served", "score order"], [
+        ["late trucks placed", f"{fc['summary']['placed']} of {fc['summary']['late_trucks']}", f"{scr['summary']['placed']} of {scr['summary']['late_trucks']}"],
+        ["average wait, all placed trucks (min)", fc["summary"]["avg_wait_min"], scr["summary"]["avg_wait_min"]],
+        [f"average wait, the {scr['summary']['high_priority_trucks']} high-priority trucks, score 200 or more (min)", fc["summary"]["avg_wait_high_priority_min"], scr["summary"]["avg_wait_high_priority_min"]],
+        ["trucks that need a human (no slot)", fc["summary"]["needing_a_human"], scr["summary"]["needing_a_human"]]])
+    say(f"Reading it honestly: of the {len(hp)} placed trucks with a score of 200 or more (an arbitrary line), {len(better)} wait less ({', '.join(better) or 'none'}), {len(same)} the same "
+        f"({', '.join(same) or 'none'}) and {len(worse)} MORE ({', '.join(f'{k} +{by_s[k]['wait_min'] - by_f[k]['wait_min']} min' for k in worse) or 'none'}): the order helps the very top of the list, "
+        "not every truck above the line. The low-priority trucks pay for it, so the overall average wait goes UP. Nobody is dropped (the same trucks are placed) and the reefer with no slot goes to a human either way. "
+        "Missed appointments and the number of changes are not measured: the same late trucks are moved in both plans. The weights are demonstration defaults, not tuned. "
+        f"Writes made by the replan: {rpc.total_changes - writes} (it only reads).\n")
+    rpc.close()
+    replan_lines = OUT[r_start:]
 
     # integrity summary -------------------------------------------------------------------------------------------------------------
     say("## Integrity check at the end of the run\n")
     dup_slots = conn.execute("SELECT count(*) FROM (SELECT slot_id FROM appointments WHERE is_current=1 AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED') GROUP BY slot_id HAVING count(*)>1)").fetchone()[0]
     dup_holds = conn.execute("SELECT count(*) FROM (SELECT slot_id FROM slot_holds WHERE hold_status='HELD' GROUP BY slot_id HAVING count(*)>1)").fetchone()[0]
     table(["check", "result"], [["slots with two active appointments", dup_slots], ["slots with two live holds", dup_holds]])
+    metrics_md = metrics_from_db.to_markdown(metrics_from_db.compute(conn, NOW + timedelta(minutes=20), since=NOW.isoformat()), NOW + timedelta(minutes=20))
     conn.close()
     edge_lines: list[str] = []
     say("## Edge cases from the supplied data (class guidance item 6)\n")
@@ -248,6 +337,16 @@ def main() -> int:
     if a.edge_out:
         Path(a.edge_out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.edge_out).write_text("\n".join(edge_lines) + "\n")
+    for target, text in ((a.handoff_out, "\n".join(handoff_lines) + "\n"), (a.replan_out, "\n".join(replan_lines) + "\n"),
+                         (a.metrics_out, "# Judged measures: scripted scenario on the demo clock, NOT production data\n\n"
+                          "Source: `python scripts/scenario_run.py --metrics-out evidence/metrics.md`. A scripted morning (the drivers listed in the run) on a fresh copy of the supplied snapshot, demo clock 2026-08-04 10:15, "
+                          "no model, no network. Their words are scripted and every decision (ETA, options, holds, hand-offs, the warehouse's answers) is real code on the real database, so the "
+                          "numbers show the mechanics, not real traffic: a driver population of this size is a demonstration, not a statistic. For model-in-the-loop numbers see "
+                          "`evidence/06-scenario-run/measures-final-run.md` (real model, 10 cases).\n\n" + metrics_md.split("\n", 2)[2] + "\n"
+                          "Definitions are in the header of `scripts/metrics_from_db.py`. Wait = slot start minus the ETA on file, one allocation per shipment (its latest live hold, request or booking); utilisation = slots used over slots in the facility, INCLUDING the supplied snapshot's existing bookings, and the scripted day is small. A case is one driver; 'resolved without a human' only shows that the scripted flows work, it is not a rate. `Resolved without a human` counts the SHP1015 reefer and the safety report as human cases.\n")):
+        if target:
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+            Path(target).write_text(text)
     if a.out:
         p = Path(a.out)
         p.parent.mkdir(parents=True, exist_ok=True)
