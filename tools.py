@@ -20,6 +20,7 @@ import capacity as cap
 import chat_store
 import db
 import eta as etamod
+import fleet
 import guardrails
 import priority
 import scheduler as sc
@@ -310,6 +311,8 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
         plan = sc._dt(sh["original_eta_ts"])   # "N minutes late" is measured against the plan: retries and corrections replace, never stack
         est = etamod.revise_eta(plan, ctx.now, delay_minutes=delay_minutes, delay_kind=a.delay_kind, stated_eta=stated,
                                 approximate=a.approximate)
+        if est.eta is not None:   # class guidance item 8: the driver's claim is cross-checked against their position (confidence, a mismatch flag, a correction when the position says later)
+            est = etamod.apply_position(est, fleet.position_check(ctx.conn, ctx.driver_id, a.shipment_id, est.eta, ctx.now), ctx.now)
         chat_store.set_thread(ctx.conn, ctx.thread_id, shipment_id=a.shipment_id, intent="REPORT_DELAY")
         prior = _open_exception(ctx.conn, ctx.driver_id, a.shipment_id)
         if est.eta is None and ignored_stated and delay_minutes is None:
@@ -359,7 +362,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                  a.reason, (a.note or est.basis)[:200], db.iso(stamp)))
         _upsert_exception(ctx, sh, status="OPEN", exc_type=exc_type, delay_min=delay_minutes, declared_eta=db.iso(est.eta),
                           latest_finish=fin_ts, description=(a.note or est.basis))
-    out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis,
+    out = {"recorded": True, "eta": est.eta.isoformat(), "confidence": est.confidence, "basis": est.basis, "eta_mismatch": est.mismatch,
            "latest_finish": finish.isoformat() if finish else None, "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
     if ignored_stated:
         out["note"] = "stated_eta was ignored: that time is not in the driver's words. The delay minutes were used."

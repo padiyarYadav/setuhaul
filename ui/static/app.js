@@ -229,8 +229,8 @@ function showWarehouse() {
   load(); every(15000, load);
 }
 function opsTabs(on) {
-  return h("div", { class: "tabs" }, [["handoffs", "Hand-offs"], ["warehouse", "Warehouse queue"]].map(function (t) {
-    return h("button", { class: "tab" + (t[0] === on ? " on" : ""), onclick: function () { t[0] === "handoffs" ? showOps("handoffs") : showWarehouse(); } }, t[1]);
+  return h("div", { class: "tabs" }, [["handoffs", "Hand-offs"], ["warehouse", "Warehouse queue"], ["fleet", "Fleet map"]].map(function (t) {
+    return h("button", { class: "tab" + (t[0] === on ? " on" : ""), onclick: function () { t[0] === "handoffs" ? showOps("handoffs") : t[0] === "warehouse" ? showWarehouse() : showFleet(); } }, t[1]);
   }));
 }
 
@@ -301,6 +301,147 @@ function showOps() {
   mount(h("div", {}, topbar("Role: Ops", extra), h("main", { class: "wide col", style: "gap:16px" }, opsTabs("handoffs"),
     h("div", { class: "split" }, h("section", { class: "col" }, h("div", { class: "row between" }, h("h2", {}, "Ops hand-offs"), count), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/reconcile").then(function (r) { toast(r.status === 200 ? "Bad-data sweep done: " + (r.body.actions || []).length + " action(s)." : "Sweep failed."); load(); }); } }, "Run bad-data sweep"), h("button", { class: "btn ghost sm", onclick: function () { api("POST", "/ops/ladder").then(function (r) { toast(r.status === 200 ? "Escalation ladder done: " + (r.body.actions || []).length + " action(s)." : "Ladder failed."); load(); }); } }, "Run escalation ladder"), chips, list), h("section", {}, panel))), footer()));
   drawChips(); load(); every(15000, load);
+}
+
+
+// ---------------------------------------------------------------- ops: fleet map (positions are SIMULATED unless a driver shared one)
+function showFleet() {
+  var st = { data: null, chip: "all", fac: "all", sel: null, map: null, pins: null, mode: "tiles", tileOk: 0, tileErr: 0, fitted: false, leafletTried: false };
+  var mapBox = h("div", { class: "fl-map", role: "application", "aria-label": "Fleet map" }), canvas = h("canvas", { class: "fl-canvas hidden", width: 900, height: 420, "aria-label": "Schematic fleet map (tiles unavailable)" });
+  var note = h("div", { class: "fl-note hidden", role: "status" });
+  var tiles = h("div", { class: "fl-tiles" }), badge = h("span", { class: "tag fl-sim hidden" }, "Simulated positions"), clock = h("span", { class: "mono muted small" });
+  var list = h("div", { class: "fl-list" }), detail = h("div", { class: "card col fl-detail" }), shown = h("span", { class: "mono muted small" });
+  var facSel = h("select", { "aria-label": "Filter by facility", onchange: function () { st.fac = facSel.value; draw(); } }, h("option", { value: "all" }, "All facilities"));
+  var chips = h("div", { class: "row wrap" });
+  function cls(d) { return d.mismatch ? "bad" : d.late ? "late" : "ok"; }
+  function hh(iso) { return iso ? hhmm(iso) + " IST" : "-"; }
+  function visible() {
+    return (st.data ? st.data.drivers : []).filter(function (d) {
+      return (st.chip === "all" || (st.chip === "late" && d.late) || (st.chip === "mismatch" && d.mismatch)) && (st.fac === "all" || d.facility_id === st.fac);
+    });
+  }
+  function tile(label, v, c) { return h("div", { class: "fl-tile" }, h("span", { class: "muted small" }, label), h("span", { class: "fl-num " + (c || "") }, String(v))); }
+  function drawChips() {
+    chips.textContent = "";
+    [["all", "All"], ["late", "Late"], ["mismatch", "Mismatch"]].forEach(function (c) {
+      chips.append(h("button", { class: "chip" + (st.chip === c[0] ? " on" : ""), onclick: function () { st.chip = c[0]; draw(); } }, c[1]));
+    });
+  }
+  function drawDetail() {
+    detail.textContent = "";
+    var d = st.data && st.data.drivers.filter(function (x) { return x.shipment_id === st.sel; })[0];
+    if (!d) { detail.append(h("p", { class: "muted small m0" }, "Select a vehicle on the map or in the list.")); return; }
+    detail.append(h("div", { class: "row between wrap" }, h("div", { class: "row" }, h("span", { class: "mono" }, d.shipment_id), h("span", { class: "mono muted small" }, d.driver_id + " · " + d.driver_phone)),
+      h("span", { class: "role" }, "Target: " + d.facility_name)),
+      h("div", { class: "fl-kv" },
+        kv("Last position time", d.recorded_at ? hh(d.recorded_at) + (d.stale ? " (stale)" : "") : "no position yet"), kv("Source", d.source || "-"),
+        kv("Distance to the facility", d.distance_km === null ? "-" : d.distance_km + " km (straight line)"), kv("Speed assumption", d.speed_kmh + " km/h"),
+        kv("ETA by position", hh(d.eta_position)), kv("ETA declared", hh(d.eta_declared)), kv("Gap", d.gap_min === null ? "-" : (d.gap_min > 0 ? "+" : "") + d.gap_min + " min"),
+        kv("Confidence", d.confidence || "-"), kv("Buffers", "Gate " + d.buffers.gate_entry_min + " min, unload " + d.buffers.unload_min + " min"), kv("Next shipment", d.next_shipment || "none scheduled")));
+  }
+  function kv(k, v) { return h("div", { class: "fl-cell" }, h("span", { class: "muted small" }, k), h("span", { class: "mono small" }, v)); }
+  function drawList() {
+    list.textContent = "";
+    var rows = visible();
+    shown.textContent = rows.length + " shown";
+    if (!rows.length) {
+      list.append(h("div", { class: "empty" }, h("p", { class: "m0" }, st.data && st.data.drivers.length ? "No active vehicles match this filter." : "No driver has a trip in progress."),
+        h("button", { class: "btn sm", onclick: function () { st.chip = "all"; st.fac = "all"; facSel.value = "all"; draw(); } }, "Reset filters")));
+      return;
+    }
+    rows.forEach(function (d) {
+      list.append(h("button", { class: "hrow" + (d.shipment_id === st.sel ? " sel" : ""), onclick: function () { st.sel = d.shipment_id; draw(); } },
+        h("div", { class: "row between" }, h("div", { class: "row" }, h("span", { class: "mono" }, d.shipment_id), h("span", { class: "tag" }, d.status)),
+          d.mismatch ? h("span", { class: "badge b-CRITICAL" }, "mismatch") : d.late ? h("span", { class: "badge b-MEDIUM" }, "late") : null),
+        h("div", { class: "row between mono muted small" }, h("span", {}, d.driver_id + " · " + d.driver_phone), h("span", {}, d.distance_km === null ? "no position yet" : d.distance_km + " km")),
+        d.has_position ? h("div", { class: "row between mono small" }, h("span", {}, "ETA by position " + hhmm(d.eta_position) + " · declared " + hhmm(d.eta_declared)),
+          h("span", { class: "badge " + (d.confidence === "HIGH" ? "b-OK" : "b-LOW") }, d.confidence)) : h("div", { class: "mono muted small" }, "Waiting for a first position")));
+    });
+  }
+  // ---- the map: Leaflet when its vendored files and the tiles work, a plain canvas schematic otherwise
+  function pinFor(d) { return L.marker([d.position.lat, d.position.lon], { title: d.shipment_id, icon: L.divIcon({ className: "fl-pin fl-" + cls(d) + (d.shipment_id === st.sel ? " fl-sel" : ""), iconSize: [16, 16] }) })
+    .on("click", function () { st.sel = d.shipment_id; draw(); }); }
+  function drawLeaflet() {
+    if (!st.map || !st.data) return;
+    if (st.pins) st.pins.clearLayers(); else st.pins = L.layerGroup().addTo(st.map);
+    st.data.facilities.forEach(function (f) {
+      var tip = document.createElement("span"); tip.textContent = f.name;
+      L.marker([f.lat, f.lon], { title: f.name, icon: L.divIcon({ className: "fl-fac", iconSize: [16, 16] }) }).bindTooltip(tip, { permanent: false }).addTo(st.pins);
+    });
+    visible().forEach(function (d) { if (d.position) pinFor(d).addTo(st.pins); });
+    if (!st.fitted) { var pts = st.data.facilities.map(function (f) { return [f.lat, f.lon]; }).concat(st.data.drivers.filter(function (d) { return d.position; }).map(function (d) { return [d.position.lat, d.position.lon]; })); if (pts.length) { st.map.fitBounds(pts, { padding: [30, 30] }); st.fitted = true; } }
+  }
+  function drawCanvas() {
+    var g = canvas.getContext("2d"), W = canvas.width, H = canvas.height; g.clearRect(0, 0, W, H); g.fillStyle = "#f8fafc"; g.fillRect(0, 0, W, H);
+    if (!st.data) return;
+    var pts = st.data.facilities.map(function (f) { return { lat: f.lat, lon: f.lon }; }).concat(st.data.drivers.filter(function (d) { return d.position; }).map(function (d) { return d.position; }));
+    if (!pts.length) return;
+    var la = pts.map(function (p) { return p.lat; }), lo = pts.map(function (p) { return p.lon; }), minLa = Math.min.apply(null, la), maxLa = Math.max.apply(null, la), minLo = Math.min.apply(null, lo), maxLo = Math.max.apply(null, lo);
+    var k = Math.cos(((minLa + maxLa) / 2) * Math.PI / 180), spanX = Math.max((maxLo - minLo) * k, 0.2), spanY = Math.max(maxLa - minLa, 0.2), sc_ = Math.min((W - 80) / spanX, (H - 60) / spanY);
+    function px(p) { return [40 + ((p.lon - minLo) * k) * sc_, H - 30 - (p.lat - minLa) * sc_]; }
+    g.strokeStyle = "#cbd5e1"; for (var i = 0; i <= 6; i++) { g.beginPath(); g.moveTo(i * W / 6, 0); g.lineTo(i * W / 6, H); g.stroke(); } for (var j = 0; j <= 4; j++) { g.beginPath(); g.moveTo(0, j * H / 4); g.lineTo(W, j * H / 4); g.stroke(); }
+    canvas._hit = [];
+    g.font = "12px sans-serif";
+    st.data.facilities.forEach(function (f) { var q = px(f); g.fillStyle = "#1d4ed8"; g.fillRect(q[0] - 7, q[1] - 7, 14, 14); g.fillStyle = "#111827"; g.fillText(f.name, q[0] + 10, q[1] + 4); });
+    visible().forEach(function (d) {
+      if (!d.position) return; var q = px(d.position); g.beginPath(); g.arc(q[0], q[1], d.shipment_id === st.sel ? 9 : 7, 0, 7);
+      g.fillStyle = d.mismatch ? "#b91c1c" : d.late ? "#b45309" : "#15803d"; g.fill(); if (d.shipment_id === st.sel) { g.lineWidth = 3; g.strokeStyle = "#1d4ed8"; g.stroke(); }
+      g.fillStyle = "#111827"; g.fillText(d.shipment_id, q[0] + 10, q[1] - 6); canvas._hit.push({ x: q[0], y: q[1], id: d.shipment_id });
+    });
+  }
+  canvas.addEventListener("click", function (e) {
+    var r = canvas.getBoundingClientRect(), x = (e.clientX - r.left) * canvas.width / r.width, y = (e.clientY - r.top) * canvas.height / r.height;
+    (canvas._hit || []).forEach(function (hit) { if (Math.abs(hit.x - x) < 12 && Math.abs(hit.y - y) < 12) { st.sel = hit.id; draw(); } });
+  });
+  function toCanvas(why) {
+    st.mode = "canvas"; mapBox.classList.add("hidden"); canvas.classList.remove("hidden"); note.classList.remove("hidden");
+    note.textContent = why + " Showing a plain schematic with the same positions (no street map).";
+    drawCanvas();
+  }
+  function startLeaflet() {
+    if (st.leafletTried) return; st.leafletTried = true;
+    function ok() {
+      if (st.mode !== "tiles") return;
+      st.map = L.map(mapBox, { attributionControl: true }).setView([27.5, 76.5], 6);
+      var t = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors" }).addTo(st.map);
+      t.on("tileload", function () { st.tileOk++; });
+      t.on("tileerror", function () { st.tileErr++; if (st.tileErr >= 4 && st.tileOk === 0 && st.mode === "tiles") toCanvas("The map tiles could not be loaded."); });
+      drawLeaflet();
+    }
+    if (window.L) return ok();
+    var css = document.createElement("link"); css.rel = "stylesheet"; css.href = "/app/static/vendor/leaflet/leaflet.css"; document.head.appendChild(css);
+    var sc2 = document.createElement("script"); sc2.src = "/app/static/vendor/leaflet/leaflet.js";
+    sc2.addEventListener("load", ok); sc2.addEventListener("error", function () { toCanvas("The street-map library is not installed."); });
+    document.head.appendChild(sc2);
+  }
+  function draw() {
+    var d = st.data;
+    tiles.textContent = "";
+    if (d) {
+      tiles.append(tile("Drivers tracked", d.stats.tracked), tile("On time", d.stats.on_time, "ok"), tile("Late", d.stats.late, "late"), tile("Position mismatch", d.stats.mismatch, "bad"));
+      badge.classList.toggle("hidden", !d.simulated); clock.textContent = hhmm(d.now) + " IST (demo clock)";
+      if (facSel.options.length === 1) d.facilities.forEach(function (f) { facSel.append(h("option", { value: f.facility_id }, f.name)); });
+    }
+    drawChips(); drawList(); drawDetail();
+    if (st.mode === "canvas") drawCanvas(); else drawLeaflet();
+  }
+  function load() {
+    api("GET", "/ops/fleet").then(function (r) {
+      if (r.status !== 200) { list.textContent = ""; list.append(h("div", { class: "err" }, "Could not load the fleet. ", h("button", { class: "btn sm", onclick: load }, "Retry"))); return; }
+      st.data = r.body; startLeaflet(); draw();
+    }).catch(function (e) { if (e.message !== "expired") toast("Cannot reach the service. Showing the last data."); });
+  }
+  var extra = [h("span", { class: "dot", title: "Auto-refresh" }), h("span", { class: "muted small" }, "Auto-refresh 15s")];
+  mount(h("div", {}, topbar("Role: Ops", extra), h("main", { class: "wide col fl-main" }, opsTabs("fleet"),
+    h("div", { class: "row between wrap" }, tiles, h("div", { class: "row fl-badge" }, badge, clock)),
+    h("div", { class: "fl-grid" },
+      h("section", { class: "col" },
+        h("div", { class: "card fl-mapcard" }, h("div", { class: "row between wrap fl-legend" }, h("strong", {}, "Map"), h("div", { class: "row wrap small" },
+          h("span", { class: "fl-key fl-ok" }, "On time"), h("span", { class: "fl-key fl-late" }, "Late"), h("span", { class: "fl-key fl-bad" }, "Mismatch"), h("span", { class: "fl-key fl-facility" }, "Facility"))),
+          mapBox, canvas, note, h("div", { class: "muted small fl-credit" }, "Positions are simulated for the demo (straight lines, an average speed); the map is a street map only when the tiles load.")),
+        detail),
+      h("aside", { class: "card col" }, h("div", { class: "row between" }, h("h2", {}, "Tracked vehicles"), shown), chips, h("label", {}, "Facility", facSel), list))), footer()));
+  load(); every(15000, load);
 }
 
 // ---------------------------------------------------------------- start
