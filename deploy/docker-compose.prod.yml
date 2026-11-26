@@ -9,7 +9,7 @@ services:
     image: ${SETUHAUL_IMAGE:-ghcr.io/padiyaryadav/setuhaul:main}
     restart: unless-stopped
     env_file:
-      - .env                                               # AUTH_SECRET, STAFF_ACCOUNTS, OPENROUTER_*, LANGSMITH_* (names in env.server.example)
+      - .env                                               # AUTH_SECRET, ADMIN_USERNAME, ADMIN_PASSWORD (required in prod), STAFF_ACCOUNTS, OPENROUTER_*, LANGSMITH_* (names in env.server.example)
     environment:                                           # fixed, non-secret settings (these win over .env)
       SETUHAUL_ENV: prod                                   # refuses to start without a valid SETUHAUL_DEMO_START
       SETUHAUL_DEMO_START: ${SETUHAUL_DEMO_START:-2026-08-04T10:05:00+05:30}

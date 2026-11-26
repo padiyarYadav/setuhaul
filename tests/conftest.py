@@ -20,7 +20,7 @@ def _tests_never_use_real_credentials_or_the_network(monkeypatch):
     strip every credential from the environment and refuse all outbound socket connections (mock transports and the in-process
     ASGI test client do not open sockets). A test that needs a key sets a fake one itself."""
     for var in ("OPENROUTER_API_KEY", "OPENROUTER_MODEL", "LANGSMITH_API_KEY", "LANGSMITH_TRACING", "LANGSMITH_PROJECT",
-                "LLM_MAX_TOTAL_TOKENS", "AUTH_SECRET", "SETUHAUL_DEMO_START", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                "LLM_MAX_TOTAL_TOKENS", "AUTH_SECRET", "ADMIN_PASSWORD", "ADMIN_USERNAME", "STAFF_ACCOUNTS", "SETUHAUL_DEMO_START", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
                 "AWS_SESSION_TOKEN", "AWS_PROFILE"):
         monkeypatch.setenv(var, "")   # set EMPTY, not deleted: load_dotenv never overrides an existing variable, so a lazy first import of db cannot re-inject a real key
 

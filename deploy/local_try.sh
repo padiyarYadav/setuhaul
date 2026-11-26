@@ -12,7 +12,7 @@ docker info >/dev/null 2>&1 || { echo "Docker is not running. Open Docker Deskto
 
 if [ ! -f .env ]; then
   umask 077
-  { echo "SETUHAUL_DOMAIN=localhost"; echo "AUTH_SECRET=$(openssl rand -hex 24)"; } > .env
+  { echo "SETUHAUL_DOMAIN=localhost"; echo "AUTH_SECRET=$(openssl rand -hex 24)"; echo "ADMIN_USERNAME=admin"; echo "ADMIN_PASSWORD=$(openssl rand -hex 12)"; } > .env
   echo "Created deploy/.env with fresh random secrets (it stays on this computer)."
 fi
 
@@ -20,7 +20,7 @@ fi
 if ! grep -q '^STAFF_ACCOUNTS=' .env; then
   umask 077
   ACC=""; PW=""
-  for pair in admin:admin ops1:ops warehouse1:warehouse; do
+  for pair in ops1:ops warehouse1:warehouse; do
     u="${pair%%:*}"; r="${pair##*:}"
     e="$(python3 ../scripts/make_staff_user.py "$u" "$r" --random 2>.pw.tmp)" || { echo "Needs python3 on this computer to make the staff logins."; rm -f .pw.tmp; exit 1; }
     ACC="${ACC:+$ACC,}$e"; PW="$PW $u=$(sed 's/^password for [^:]*: //' .pw.tmp)"; rm -f .pw.tmp
@@ -60,6 +60,7 @@ echo "The model is off unless you put OPENROUTER_API_KEY and OPENROUTER_MODEL in
 echo
 echo "DRIVER with a trip in progress (Driver tab):   phone $(phone DRV012)   code $(code DRV012)   (the code lasts about 5 to 10 minutes: run this script again for a new one)"
 echo "DRIVER with NO trip (should be turned away, 403): phone $(phone DRV008)   code $(code DRV008)"
+echo "ADMIN (Staff tab, sees everything incl. the Data screen):  admin / $(secret ADMIN_PASSWORD)"
 echo "STAFF tab (username / password):  $(grep '^# local staff passwords:' .env | sed 's/^# local staff passwords: *//')   (admin sees everything)"
 echo "=============================================================================="
 echo "These are throwaway secrets for this computer only. When finished:   bash deploy/local_stop.sh"

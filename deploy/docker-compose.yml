@@ -16,7 +16,9 @@ services:
       DB_PATH: /data/setuhaul_work.db
       FORWARDED_ALLOW_IPS: "*"                             # SAFE ONLY WHILE: this service publishes NO port (only Caddy can reach it) and the Caddyfile never sets trusted_proxies (Caddy then REPLACES any client-supplied X-Forwarded-For with the real peer). Break either and login lockouts can be bypassed.
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in deploy/.env (16+ random characters)}
-      STAFF_ACCOUNTS: ${STAFF_ACCOUNTS:?set STAFF_ACCOUNTS in deploy/.env (username:role:salt:hash entries, made with scripts/make_staff_user.py)}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in deploy/.env (12+ characters, different from the others): the default admin login}
+      STAFF_ACCOUNTS: ${STAFF_ACCOUNTS:-}                 # optional extra warehouse / ops / admin logins (scripts/make_staff_user.py)
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       OPENROUTER_NBA_MODEL: ${OPENROUTER_NBA_MODEL:-}

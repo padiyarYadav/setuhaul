@@ -7,7 +7,7 @@ DOCKERFILE = (ROOT / "Dockerfile").read_text()
 COMPOSE = (ROOT / "deploy" / "docker-compose.yml").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 DEPLOY_DOC = (ROOT / "docs" / "deploy.md").read_text()
-SECRETS = ("AUTH_SECRET", "STAFF_ACCOUNTS", "WAREHOUSE_SECRET", "OPS_SECRET", "OPENROUTER_API_KEY", "LANGSMITH_API_KEY")
+SECRETS = ("AUTH_SECRET", "ADMIN_PASSWORD", "STAFF_ACCOUNTS", "WAREHOUSE_SECRET", "OPS_SECRET", "OPENROUTER_API_KEY", "LANGSMITH_API_KEY")
 
 
 def test_the_image_holds_no_secret_and_no_env_file():
@@ -24,7 +24,7 @@ def test_the_image_runs_as_a_non_root_user_with_a_health_check_and_a_volume():
 
 
 def test_compose_takes_every_secret_from_the_environment_and_fails_loudly_when_one_is_missing():
-    for name in ("AUTH_SECRET", "STAFF_ACCOUNTS", "SETUHAUL_DOMAIN"):
+    for name in ("AUTH_SECRET", "ADMIN_PASSWORD", "SETUHAUL_DOMAIN"):
         assert re.search(rf"{name}: \$\{{{name}:\?", COMPOSE), name                               # ${NAME:?message}: no default, a clear stop
     for name in SECRETS:
         assert not re.search(rf"{name}:\s+[A-Za-z0-9]{{8,}}\s*$", COMPOSE, re.M), name            # never a literal value
