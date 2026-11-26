@@ -13,19 +13,13 @@
 | `/health` endpoint, the prod start check, `scripts/reset_demo.py`, `scripts/issue_token.py` inside the image | the rehearsal and the teardown (sections 7 to 9) |
 I did NOT ask for or read any AWS key, and nothing here has been run on AWS. The image builds locally (`docker build -t setuhaul:preptest .`); I could not run the container or the full stack myself (my shell is not allowed to start containers or servers), so the first `up` on your machine or on the server is the first real run: run section 0 below to check it before paying for a server.
 
-## 0. Optional: try the stack on your own computer first (free, 3 minutes)
-Needs Docker Desktop and ports 80 and 443 free. In the repo folder:
+## 0. Optional: try the stack on your own computer first (free, a few minutes)
+Needs Docker Desktop installed and RUNNING, and ports 80 and 443 free (close any other web server; an old dev server on port 8000 is not the same thing and can stay or be stopped). One command, from the project folder:
 ```
-cd deploy
-umask 077
-{ echo "SETUHAUL_DOMAIN=localhost"; for v in AUTH_SECRET WAREHOUSE_SECRET OPS_SECRET; do echo "$v=$(openssl rand -hex 24)"; done; } > .env
-docker compose --env-file .env up -d --build
-docker compose ps                       # app should say (healthy)
-curl -sk https://localhost/health       # {"status":"ok",...}
-open https://localhost/app              # the browser warns about the certificate for localhost: that is expected locally
-docker compose down                     # stop (the data volume stays); add -v to delete the data too
+bash deploy/local_try.sh
 ```
-(`deploy/.env` is ignored by git. Without a model key the chat answers "not available"; the screens, logins and sweeps work.)
+It creates `deploy/.env` with fresh random secrets (git-ignored), starts the app and Caddy, waits until the app is healthy, then PRINTS the address (`http://localhost/app`, plain HTTP, no certificate, so automated browsers and testers can open it) and the logins: a driver with a trip in progress, a driver with no trip (the 403 check), the warehouse secret and the ops secret. To try HTTPS locally instead: `bash deploy/local_try.sh --https` (a self-signed certificate: the browser warns, which is expected). The real certificate is only issued on the server with a real name (sections 1 to 5). The driver code lasts about 5 to 10 minutes: run the same command again for a new one. When finished: `bash deploy/local_stop.sh` (add `--wipe` to delete the data too).
+Without a model key the chat answers "not available"; the screens, logins and sweeps work. The manual commands the script runs are in sections 4 to 6.
 
 ## 1. In the AWS console (you)
 1. **Billing first:** Billing and Cost Management, Budgets, create a monthly budget of about 5 USD with an email alert.

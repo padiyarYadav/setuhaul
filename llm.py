@@ -25,6 +25,18 @@ class LLM(Protocol):
     def complete(self, messages: list[dict], tools: list[dict], *, purpose: str | None = None, max_tokens: int | None = None) -> AssistantTurn: ...
 
 
+class ModelUnavailable(RuntimeError):
+    """The model cannot be reached (not configured, or an outage): the code-only paths still answer (degraded.py)."""
+
+
+class UnavailableLLM:
+    """Stands in for the model when none is configured: every call raises ModelUnavailable, so the service falls back to the code-routed paths instead of a dead 503."""
+    supports_nba = False
+
+    def complete(self, messages, tools, **kw):
+        raise ModelUnavailable("no model")
+
+
 class NotConfigured(RuntimeError):
     """No real model is configured (provider adapters are added in a later slice)."""
 

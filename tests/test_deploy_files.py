@@ -68,3 +68,19 @@ def test_the_documented_compose_commands_name_files_that_exist():
         assert (ROOT / rel).exists(), rel
     for rel in re.findall(r"scripts/[\w]+\.py", DEPLOY_DOC):
         assert (ROOT / rel).exists(), rel
+
+
+def test_the_local_trial_script_is_one_command_and_writes_no_secret_into_the_repo():
+    script = (ROOT / "deploy" / "local_try.sh").read_text()
+    assert script.startswith("#!/usr/bin/env bash") and "set -euo pipefail" in script
+    assert "openssl rand -hex 24" in script and "umask 077" in script and "> .env" in script and ".env" in (ROOT / ".gitignore").read_text()
+    assert not re.search(r"(AKIA[0-9A-Z]{12,}|sk-[A-Za-z0-9]{20,})", script)
+    assert "docker info" in script and "bash deploy/local_try.sh" in DEPLOY_DOC and "local_stop.sh" in DEPLOY_DOC
+    import os
+    assert os.access(ROOT / "deploy" / "local_try.sh", os.X_OK) and os.access(ROOT / "deploy" / "local_stop.sh", os.X_OK)
+
+
+def test_the_local_trial_serves_plain_http_by_default_and_https_only_on_request():
+    script = (ROOT / "deploy" / "local_try.sh").read_text()
+    assert 'DOMAIN="http://localhost"' in script and 'URL="http://localhost/app"' in script and '"--https"' in script
+    assert "SETUHAUL_DOMAIN=$DOMAIN" in script and "http://localhost/app" in DEPLOY_DOC and "local_try.sh --https" in DEPLOY_DOC
