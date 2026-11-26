@@ -1,0 +1,41 @@
+# PRODUCTION on the one EC2 server: same stack as docker-compose.yml (app + Caddy + SQLite volume), but the app image is PULLED
+# from GHCR (built by .github/workflows/deploy.yml) instead of built on the server.
+# Secrets come ONLY from deploy/.env on the server (env_file); never in the repo or the image. See docs/deploy.md.
+#   docker compose -f docker-compose.prod.yml pull -q && docker compose -f docker-compose.prod.yml up -d
+# Rollback: put SETUHAUL_IMAGE=ghcr.io/padiyaryadav/setuhaul:<sha> in deploy/.env (cron then keeps that tag); delete the line to follow :main again.
+name: setuhaul
+services:
+  app:
+    image: ${SETUHAUL_IMAGE:-ghcr.io/padiyaryadav/setuhaul:main}
+    restart: unless-stopped
+    env_file:
+      - .env                                               # AUTH_SECRET, WAREHOUSE_SECRET, OPS_SECRET, OPENROUTER_*, LANGSMITH_* (names in env.server.example)
+    environment:                                           # fixed, non-secret settings (these win over .env)
+      SETUHAUL_ENV: prod                                   # refuses to start without a valid SETUHAUL_DEMO_START
+      SETUHAUL_DEMO_START: ${SETUHAUL_DEMO_START:-2026-08-04T10:05:00+05:30}
+      SETUHAUL_RECONCILE: "off"                            # the bad-data sweep is the ops screen button, a visible step on stage
+      DB_PATH: /data/setuhaul_work.db
+      FORWARDED_ALLOW_IPS: "*"                             # SAFE ONLY WHILE: this service publishes NO port and the Caddyfile never sets trusted_proxies (see docker-compose.yml)
+    volumes:
+      - setuhaul-data:/data                                # the database survives restarts and redeploys
+    expose:
+      - "8000"                                             # internal only; the image's HEALTHCHECK (/health) gates Caddy below
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      SETUHAUL_DOMAIN: ${SETUHAUL_DOMAIN:-54-79-94-55.sslip.io}   # the Caddyfile site address; no domain needed
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  setuhaul-data:
+  caddy-data:
+  caddy-config:
