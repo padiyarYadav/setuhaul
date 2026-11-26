@@ -31,6 +31,12 @@ def reconcile_enabled() -> bool:
     return raw not in ("off", "0", "false", "no")
 
 
+def demo_sms() -> bool:
+    """SETUHAUL_DEMO_SMS=on simulates the SMS: POST /auth/request-code returns the login code so the screen can show it as a toast. DEMO ONLY: anyone who knows a
+    driver's phone number can then sign in as that driver, so it is OFF unless set explicitly (also in prod). Real channel on AWS: Cognito/SNS sends it."""
+    return os.environ.get("SETUHAUL_DEMO_SMS", "").strip().lower() in ("on", "1", "true", "yes")
+
+
 def check_startup() -> None:
     """Fail LOUDLY at start, never half-work. In prod the supplied data is a snapshot of 4 Aug 2026: without SETUHAUL_DEMO_START every slot is in the past and every
     pending request has lapsed, so the demo would silently do the wrong thing. Raises RuntimeError with the fix in the message."""

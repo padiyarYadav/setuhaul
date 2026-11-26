@@ -52,10 +52,12 @@ login_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_
 phone_failures = ratelimit.FailureLimiter(max_failures=20, window_s=900, lockout_s=900)    # per phone, from anywhere
 ip_failures = ratelimit.FailureLimiter(max_failures=30, window_s=900, lockout_s=900)       # per address (many phones)
 operator_failures = ratelimit.FailureLimiter(max_failures=5, window_s=900, lockout_s=900)  # operator login, per address
+code_limiter = ratelimit.Limiter(limit=5, window_s=60)                        # simulated-SMS code requests per address per minute
+code_phone_limiter = ratelimit.Limiter(limit=5, window_s=60)                  # ... and per phone per minute
 
 
 def reset_limits() -> None:
-    for lim in (position_limiter, chat_limiter, login_failures, phone_failures, ip_failures, operator_failures):
+    for lim in (position_limiter, chat_limiter, code_limiter, code_phone_limiter, login_failures, phone_failures, ip_failures, operator_failures):
         lim.reset()
 
 
@@ -185,6 +187,34 @@ class LoginIn(BaseModel):
 class OperatorLoginIn(BaseModel):
     role: str = Field(min_length=3, max_length=12)
     secret: str = Field(min_length=1, max_length=200)
+
+
+class RequestCodeIn(BaseModel):
+    phone: str = Field(min_length=7, max_length=20)
+
+
+@app.post("/auth/request-code")
+def request_code(body: RequestCodeIn, request: Request):
+    """DEMO ONLY (SETUHAUL_DEMO_SMS=on, else 404): stands in for the SMS. Returns the current login code so the screen can show it as a toast, exactly where "Send code"
+    was pressed. A phone that matches no active driver gets a random decoy code of the same shape (it fails at /auth/login), so this cannot be used to find out which
+    numbers are drivers. The code is never logged. Rate limited per address and per phone; the login lockouts still apply to guesses."""
+    if not config.demo_sms():
+        raise HTTPException(status_code=404, detail="not available")
+    digits, ip = _phone_key(body.phone), _client_key(request)
+    if not (code_limiter.allow(f"ip:{ip}") and code_phone_limiter.allow(f"phone:{digits}")):
+        raise HTTPException(status_code=429, detail="too many requests, try again in a minute")
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT driver_id, driver_status FROM drivers WHERE substr(replace(replace(replace(replace(phone,'+',''),' ',''),'-',''),'(',''), -10) = ? LIMIT 2",
+                            (digits,)).fetchall()
+    finally:
+        conn.close()
+    row = rows[0] if len(rows) == 1 else None
+    if row and row["driver_status"] == "ACTIVE":
+        code = auth.otp_code(row["driver_id"], _secret(), int(time.time()))
+    else:
+        code = f"{secrets.randbelow(10**6):06d}"
+    return {"sent": True, "demo_code": code, "valid_minutes": 5}
 
 
 @app.post("/auth/login")
