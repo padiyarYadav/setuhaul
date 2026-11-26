@@ -4,11 +4,11 @@ Works on any copy of the work database after a session or a scenario run; no mod
   python scripts/metrics_from_db.py --db data/setuhaul_work.db [--now 2026-08-04T10:15:00+05:30] [--out evidence/metrics.md]
 
 Definitions (each is a plain SQL or Python rule below, so a number can be checked by hand):
-  time to usable outcome        first driver message in a thread -> first hold, request to the warehouse, or hand-off that follows it (minutes, wall clock of the stored timestamps)
-  resolved without a human      share of threads with a usable outcome that had NO hand-off after the thread's first driver message (a hand-off that comes after a hold still counts as a human taking over)
+  time to usable outcome        first driver message of a driver (a CASE is one driver, even over several threads) -> first hold, request to the warehouse, or hand-off that follows it (minutes)
+  resolved without a human      share of cases with a usable outcome that had NO hand-off after the thread's first driver message (a hand-off that comes after a hold still counts as a human taking over)
   conflicting/duplicate         slots with two live holds, slots with two active appointments, shipments with two current appointments (MUST be 0)
   options found infeasible later live holds (HELD) created before a blocking dock event that overlaps the held slot, i.e. a promised option that stopped working
-  average driver wait           slot start minus the ETA on file, for LIVE holds (HELD) only; a negative figure means the slot starts before the ETA and is reported as is
+  average driver wait           slot start minus the ETA on file, for every slot the assistant allocated (a live hold, or a hold that became a request or a booking); a negative figure means the slot starts before the ETA and is reported as is
   slot utilisation              active appointments + live holds, in slot units, over slots that are not blocked, per facility
   priority-policy violations    a live allocation by a lower-ranked truck of a slot that a higher-ranked WAITING truck at the same facility could take earlier than its own best option
   clarification turns           assistant replies that asked a question before the thread's first usable outcome"""
@@ -35,29 +35,28 @@ def mins(a, b):
 
 def compute(conn: sqlite3.Connection, now: datetime, since: str = "2026-08-04") -> dict:
     m: dict = {}
-    threads = conn.execute("SELECT t.thread_id, t.driver_id, t.shipment_id FROM chat_threads t WHERE EXISTS (SELECT 1 FROM chat_messages c WHERE c.thread_id=t.thread_id AND c.sender_type='DRIVER') "
-                           "AND t.opened_at >= ? ORDER BY t.rowid", (since,)).fetchall()
-    # a thread belongs to the shipments its driver owns; usable outcomes are looked up per driver after the thread's first driver message
+    # threads with a driver message on or after `since` (a conversation may continue a thread that was opened earlier, such as the supplied history)
+    # CASES, one per driver: a driver with a driver message on or after `since` (a conversation may continue a thread opened earlier, or move to a new thread after a hand-off;
+    # events are therefore counted per driver, never twice). Timestamps are compared as text: correct while every stored time has the same +05:30 ISO form (db.iso).
+    drivers = [r[0] for r in conn.execute("SELECT DISTINCT t.driver_id FROM chat_messages c JOIN chat_threads t ON t.thread_id=c.thread_id WHERE c.sender_type='DRIVER' AND c.message_ts >= ? ORDER BY t.driver_id", (since,))]
     times, clar_counts, usable, handed = [], [], 0, 0
-    for t in threads:
-        first = conn.execute("SELECT message_ts FROM chat_messages WHERE thread_id=? AND sender_type='DRIVER' ORDER BY rowid LIMIT 1", (t["thread_id"],)).fetchone()
-        if not first:
-            continue
-        ts = first["message_ts"]
+    for drv in drivers:
+        ts = conn.execute("SELECT min(c.message_ts) FROM chat_messages c JOIN chat_threads t ON t.thread_id=c.thread_id WHERE t.driver_id=? AND c.sender_type='DRIVER' AND c.message_ts >= ?", (drv, since)).fetchone()[0]
         events = []
-        for r in conn.execute("SELECT created_at FROM slot_holds WHERE driver_id=? AND created_at>=?", (t["driver_id"], ts)):
+        for r in conn.execute("SELECT created_at FROM slot_holds WHERE driver_id=? AND created_at>=?", (drv, ts)):
             events.append((r[0], "hold"))
-        for r in conn.execute("SELECT reported_at FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED' AND reported_at>=? AND thread_id=?", (t["driver_id"], ts, t["thread_id"])):
+        for r in conn.execute("SELECT reported_at FROM driver_exceptions WHERE driver_id=? AND exception_status='ESCALATED' AND reported_at>=?", (drv, ts)):
             events.append((r[0], "handoff"))
         if not events:
             continue
         events.sort(key=lambda e: _dt(e[0]))
         usable += 1
         times.append(mins(ts, events[0][0]))
-        if events[0][1] == "handoff" or any(k == "handoff" for _, k in events):
+        if any(k == "handoff" for _, k in events):
             handed += 1
-        clar_counts.append(conn.execute("SELECT count(*) FROM chat_messages WHERE thread_id=? AND sender_type='AGENT' AND message_text LIKE '%?%' AND message_ts<?", (t["thread_id"], events[0][0])).fetchone()[0])
-    m["threads_with_outcome"] = usable
+        clar_counts.append(conn.execute("SELECT count(*) FROM chat_messages m JOIN chat_threads t ON t.thread_id=m.thread_id WHERE t.driver_id=? AND m.sender_type='AGENT' AND m.message_text LIKE '%?%' AND m.message_ts>=? AND m.message_ts<?",
+                                        (drv, ts, events[0][0])).fetchone()[0])
+    m["threads_with_outcome"] = usable      # cases: drivers who reached a usable outcome
     m["time_to_usable_min"] = {"median": statistics.median(times), "max": max(times)} if times else None
     m["resolved_without_human"] = {"threads": usable - handed, "of": usable, "share": round((usable - handed) / usable, 2) if usable else None}
     m["clarification_turns_per_case"] = round(statistics.mean(clar_counts), 2) if clar_counts else None
@@ -72,9 +71,13 @@ def compute(conn: sqlite3.Connection, now: datetime, since: str = "2026-08-04") 
         "WHERE h.hold_status='HELD' AND e.event_type IN ('BREAKDOWN','MAINTENANCE','BLOCKED','OUT_OF_SERVICE') AND e.created_at > h.created_at AND e.event_start_ts < s.slot_end_ts AND (e.event_end_ts IS NULL OR e.event_end_ts > s.slot_start_ts)").fetchone()[0]
 
     waits = []
-    for r in conn.execute("SELECT h.shipment_id, s.slot_start_ts FROM slot_holds h JOIN appointment_slots s ON s.slot_id=h.slot_id WHERE h.hold_status='HELD'"):
+    latest: dict[str, str] = {}      # ONE allocation per shipment: its latest hold that is still alive (held, or turned into a request or booking that still stands)
+    for r in conn.execute("SELECT h.shipment_id, s.slot_start_ts FROM slot_holds h JOIN appointment_slots s ON s.slot_id=h.slot_id WHERE h.hold_status='HELD' OR (h.hold_status='CONFIRMED' AND EXISTS "
+                          "(SELECT 1 FROM appointments a WHERE a.appointment_id=h.appointment_id AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS'))) ORDER BY h.rowid"):
+        latest[r["shipment_id"]] = r["slot_start_ts"]
+    for ship, start in latest.items():
         try:
-            waits.append(mins(sc.effective_eta(conn, r["shipment_id"])[0].isoformat(), r["slot_start_ts"]))
+            waits.append(mins(sc.effective_eta(conn, ship)[0].isoformat(), start))
         except ValueError:
             pass
     m["average_driver_wait_min"] = {"n": len(waits), "mean": round(statistics.mean(waits), 1) if waits else None}
@@ -106,7 +109,7 @@ def compute(conn: sqlite3.Connection, now: datetime, since: str = "2026-08-04") 
 def to_markdown(m: dict, now: datetime) -> str:
     c = m["conflicts"]
     rows = [
-        ("Time to usable outcome (minutes)", "n/a (no completed thread)" if not m["time_to_usable_min"] else f"median {m['time_to_usable_min']['median']}, max {m['time_to_usable_min']['max']} over {m['threads_with_outcome']} thread(s)"),
+        ("Time to usable outcome (minutes)", "n/a (no completed thread)" if not m["time_to_usable_min"] else f"median {m['time_to_usable_min']['median']}, max {m['time_to_usable_min']['max']} over {m['threads_with_outcome']} driver case(s)"),
         ("Resolved without a human", "n/a" if m["resolved_without_human"]["share"] is None else f"{m['resolved_without_human']['threads']} of {m['resolved_without_human']['of']} ({int(m['resolved_without_human']['share'] * 100)}%)"),
         ("Conflicting or duplicate allocations (must be 0)", f"{sum(c.values())}  (two live holds on a slot {c['slots_with_two_live_holds']}, two active appointments on a slot {c['slots_with_two_active_appointments']}, two current appointments for a shipment {c['shipments_with_two_current_appointments']})"),
         ("Options found infeasible later", str(m["options_infeasible_later"])),
