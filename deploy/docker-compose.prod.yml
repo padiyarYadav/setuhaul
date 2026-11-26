@@ -14,6 +14,7 @@ services:
       SETUHAUL_ENV: prod                                   # refuses to start without a valid SETUHAUL_DEMO_START
       SETUHAUL_DEMO_START: ${SETUHAUL_DEMO_START:-2026-08-04T10:05:00+05:30}
       SETUHAUL_RECONCILE: "off"                            # the bad-data sweep is the ops screen button, a visible step on stage
+      SETUHAUL_DEMO_SMS: "on"                              # DEMO ONLY: the login screen's Send code shows the code as a toast (simulated SMS); remove for anything real
       DB_PATH: /data/setuhaul_work.db
       FORWARDED_ALLOW_IPS: "*"                             # SAFE ONLY WHILE: this service publishes NO port and the Caddyfile never sets trusted_proxies (see docker-compose.yml)
     volumes:
