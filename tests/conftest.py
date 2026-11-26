@@ -69,3 +69,8 @@ def free_slot(c, dock="DOCK-JAI-D2", after="2026-08-04T14:00"):
         "(SELECT 1 FROM appointments a WHERE a.slot_id=s.slot_id AND a.appointment_status IN "
         "('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')) ORDER BY slot_start_ts LIMIT 1", (dock, after)).fetchone()
     return r[0]
+
+
+@pytest.fixture(autouse=True)
+def _positions_are_simulated_only_when_a_test_asks(monkeypatch):
+    monkeypatch.setenv("SETUHAUL_SIMULATE_POSITIONS", "off")

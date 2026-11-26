@@ -16,6 +16,8 @@ import redact
 import db
 import guardrails
 import status as status_mod
+import fleet
+import scheduler as sc
 import tools
 import tracing
 import trips
@@ -24,6 +26,19 @@ from llm import LLM
 
 log = logging.getLogger("setuhaul.service")
 PROCESSING = "Your earlier message is still being handled. Please wait a moment."
+
+
+def tracking_note(conn, driver_id: str, thread_id: str, now: datetime) -> str | None:
+    """The cross-check sentence for the driver's current trip (fleet.py), or None. Reads and, in the demo, adds one simulated point; never chooses or moves a slot."""
+    th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=? AND driver_id=?", (thread_id, driver_id)).fetchone()
+    sid = th["shipment_id"] if th and th["shipment_id"] else None
+    if sid is None:
+        sh = next((r for r in fleet.tracked_shipments(conn) if r["driver_id"] == driver_id), None)
+        sid = sh["shipment_id"] if sh else None
+    if sid is None:
+        return None
+    fleet.ensure_driver_position(conn, driver_id, now)
+    return tools.tracking_sentence(conn, driver_id, sid, now, sc.effective_eta(conn, sid)[0])
 
 
 def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, now: datetime,
@@ -50,6 +65,12 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             # a case is with operations and the driver says thanks or asks what else to do: the answer comes from the records, not from the model
             reply_text, names = status_mod.closing_reply(conn, driver_id), ["closing_reply"]
             reply = None
+        elif (code_hold := degraded.hold_actions(ctx, text)) is not None:
+            # 'Option N', 'yes' and 'cancel' about a live hold or the options just shown: the same code path as degraded mode, so a Select click never depends on the model
+            reply_text, trace_ = code_hold
+            names, reply, degraded_reply = ["code:" + t["name"] for t in trace_], None, True    # a code-only reply does not use up the unread notices
+            if capture is not None:
+                capture.extend(trace_)
         elif status_mod.is_status_question(text):
             # a plain status question is answered from the records in code (appointment, open hand-off, ETA): the model is not asked, so it cannot contradict them
             reply_text, names = status_mod.reply(conn, driver_id, thread_id, now), ["status_summary"]
@@ -92,6 +113,15 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             what = {"held": "hold a slot", "booked": "book or confirm it (only the warehouse can confirm)", "requested": "send the request to the warehouse", "recorded": "record that",
                     "escalated": "hand your case over", "done": "complete that"}
             reply_text = f"I have not been able to {' or '.join(what[k] for k in bad)}, so please do not rely on it. " + status_mod.reply(conn, driver_id, thread_id, now)
+    if status == "ok" and reply is not None and "declare_eta" not in names:
+        # an 'on time' claim or a plain question never reaches declare_eta, so the cross-check would never run: if a fresh position says the truck is much later than the ETA on file,
+        # the driver is told (code-built sentence, plain facts), and the ETA on file is NOT changed here (only the driver's own claim or delay moves it)
+        try:
+            note = tracking_note(conn, driver_id, thread_id, now)
+            if note:
+                reply_text = reply_text.rstrip() + "\n\n" + note
+        except sqlite3.Error as e:
+            log.error("tracking note failed: %s", type(e).__name__)
     if status == "ok" and guardrails.promises_commercial_outcome(reply_text):
         # the model promised or waived money: only a person may. The driver gets the safe sentence instead, and the case reaches operations as a penalty dispute.
         args = {"shipment_id": (conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone() or [None])[0], "reason_code": "PENALTY_DISPUTE",

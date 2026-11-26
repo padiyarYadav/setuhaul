@@ -290,6 +290,17 @@ def get_shipment_context(ctx: ToolContext, a: ShipmentArgs) -> dict:
             "must_tell_driver": _appointment_problems(ctx, a.shipment_id)}
 
 
+def tracking_sentence(conn, driver_id: str, shipment_id: str, now: datetime, claimed: datetime, corrected: datetime | None = None) -> str | None:
+    """Code-built: when a FRESH position says the truck arrives LATER than `claimed` by more than the threshold, one plain sentence with the distance and the position-based time. Else None."""
+    pc = fleet.position_check(conn, driver_id, shipment_id, claimed, now)
+    if pc is None or not (pc.fresh and pc.mismatch and pc.gap_min > 0):
+        return None
+    fac = conn.execute("SELECT f.facility_name FROM shipments s JOIN facilities f ON f.facility_id=s.destination_facility_id WHERE s.shipment_id=?", (shipment_id,)).fetchone()
+    eta = corrected or max(claimed, etamod._ceil_minute(pc.eta_arrival), now)
+    return (f"Our tracking shows you about {pc.distance_km:.0f} km from {fac[0] if fac else 'the facility'}, so we estimate you arrive at {eta:%H:%M}, not {max(claimed, now):%H:%M}. "
+            f"If that is wrong, tell me your real arrival time; if you need a later slot, tell me how late you will be.")
+
+
 def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
     sh = _own(ctx, a.shipment_id)
     stated, finish = _parse_dt(a.stated_eta, ctx.now), _parse_dt(a.latest_finish, ctx.now)
@@ -313,6 +324,7 @@ def declare_eta(ctx: ToolContext, a: DeclareEtaArgs) -> dict:
                                 approximate=a.approximate)
         claimed, pc, position_note = est.eta, None, None
         if est.eta is not None:   # class guidance item 8: the driver's claim is cross-checked against their position (confidence, a mismatch flag, a correction when the position says later)
+            fleet.ensure_driver_position(ctx.conn, ctx.driver_id, ctx.now)
             pc = fleet.position_check(ctx.conn, ctx.driver_id, a.shipment_id, est.eta, ctx.now)
             est = etamod.apply_position(est, pc, ctx.now)
             if est.mismatch and pc is not None and est.eta != claimed:
