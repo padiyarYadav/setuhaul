@@ -121,7 +121,8 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
                 names = list(names) + ["code:list_options"]
                 if capture is not None:
                     capture.append(step)
-                if res.get("options"):
+                live = ui_state.hold_state(conn, driver_id, now)
+                if res.get("options") and not (live and live["state"] == "HELD"):      # cards are shown only when nothing is held; 'blocked' (more facts needed) leaves the reply as the model wrote it
                     reply_text = reply_text.rstrip() + "\n\nThere are slots that work with that arrival time, shown below as suggestions. Nothing is reserved until you choose one."
         owed = [m for t in trace for m in ((t.get("result") or {}).get("must_tell_driver") or []) if isinstance(m, str) and (m == tools.NO_SLOT_SENTENCE or m.startswith("Our tracking"))]
         for m in dict.fromkeys(owed):      # distinct, in order: the distance sentence (declare_eta), then the no-slot sentence (list_options)
@@ -156,7 +157,8 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             log.error("commercial-promise guardrail hand-off failed: %s", res["error"])
         reply_text = guardrails.COMMERCIAL_SAFE_REPLY
     if status == "ok" and guardrails.promises_handoff(reply_text) and not conn.execute(
-            "SELECT 1 FROM driver_exceptions WHERE thread_id=? AND exception_status='ESCALATED' LIMIT 1", (thread_id,)).fetchone():
+            "SELECT 1 FROM driver_exceptions WHERE exception_status='ESCALATED' AND (thread_id=? OR (driver_id=? AND shipment_id IS NOT NULL AND shipment_id="
+            "(SELECT shipment_id FROM chat_threads WHERE thread_id=?))) LIMIT 1", (thread_id, driver_id, thread_id)).fetchone():     # an open hand-off for this driver's shipment counts, even if a new thread was opened since
         # the reply promises a person will follow up but no hand-off exists: create it now, so the promise is true
         th = conn.execute("SELECT shipment_id FROM chat_threads WHERE thread_id=?", (thread_id,)).fetchone()
         args = {"shipment_id": th["shipment_id"] if th else None, "reason_code": "OTHER",
