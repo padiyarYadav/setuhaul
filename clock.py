@@ -13,7 +13,7 @@ _anchor: tuple[str, timedelta] | None = None
 def now() -> datetime:
     global _anchor
     real = datetime.now(IST)
-    start = os.environ.get("SETUHAUL_DEMO_START")
+    start = (os.environ.get("SETUHAUL_DEMO_START") or "").strip()
     if not start:
         return real
     if _anchor is None or _anchor[0] != start:

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 import auth
 import clock
+import config
 import console
 import db
 import ratelimit
@@ -58,9 +59,10 @@ async def lifespan(app: FastAPI):
     set_ones = [v for v in secrets_in_use.values() if v]
     if len(set_ones) != len(set(set_ones)):   # equal secrets would be privilege escalation by configuration
         raise RuntimeError("AUTH_SECRET, WAREHOUSE_SECRET and OPS_SECRET must all be different")
+    config.check_startup()   # SETUHAUL_ENV=prod without SETUHAUL_DEMO_START stops the start with a clear message
     db.ensure_db()
     if os.environ.get("SETUHAUL_DEMO_START"):
-        logging.getLogger("setuhaul.api").warning("DEMO CLOCK is on (SETUHAUL_DEMO_START): never use this in production")
+        logging.getLogger("setuhaul.api").warning("DEMO CLOCK is on (SETUHAUL_DEMO_START): expected for the snapshot demo; the supplied data is dated 4 Aug 2026")
     yield
 
 
