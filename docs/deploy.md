@@ -1,5 +1,44 @@
 # Deploy the demo on one EC2 t3.micro (HTTPS, persistent database)
 
+## Production path (current): GitHub builds, the server pulls
+Server: one EC2 t3.small (Ubuntu, x86_64, Sydney), `54.79.94.55`, name `54-79-94-55.sslip.io`. Flow: push to `main` -> GitHub Actions (`.github/workflows/deploy.yml`) builds a linux/amd64 image and pushes `ghcr.io/padiyaryadav/setuhaul:main` and `:<commit sha>` -> a cron job on the server pulls `:main` every 2 minutes and recreates the app only if the image changed (`deploy/server_update.sh`). GitHub has no access to the server (SSH stays restricted to your IP). Files: `deploy/docker-compose.prod.yml`, `deploy/server_update.sh`, `deploy/backup_db.sh`. Sections 0 to 9 below are the older build-on-the-server path (still valid for a local try, section 0).
+
+### First-time server setup (once)
+```
+# 1. Docker and compose present?
+docker --version && docker compose version          # if missing: sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 && sudo usermod -aG docker ubuntu (log out and in)
+# 2. Only the deploy/ folder is needed on the server (no source code). From YOUR computer:
+ssh ubuntu@54.79.94.55 'mkdir -p ~/setuhaul/deploy'
+scp deploy/docker-compose.prod.yml deploy/Caddyfile deploy/server_update.sh deploy/backup_db.sh deploy/env.server.example ubuntu@54.79.94.55:~/setuhaul/deploy/
+# 3. On the server: the secrets file, typed by hand, never committed
+cd ~/setuhaul/deploy && chmod +x server_update.sh backup_db.sh
+umask 077 && cp env.server.example .env && nano .env && chmod 600 .env
+# 4. Log in to GHCR with a read:packages token (a classic personal access token with ONLY read:packages), typed on the server
+docker login ghcr.io -u padiyarYadav                # paste the token at the prompt; it is stored in ~/.docker/config.json
+# 5. First start
+./server_update.sh && docker compose -f docker-compose.prod.yml ps
+# 6. Cron: update every 2 minutes, backup daily
+crontab -e
+*/2 * * * * /home/ubuntu/setuhaul/deploy/server_update.sh >> /home/ubuntu/deploy.log 2>&1
+15 3 * * * /home/ubuntu/setuhaul/deploy/backup_db.sh >> /home/ubuntu/backup.log 2>&1
+```
+`deploy/.env` variable NAMES (values only on the server): `AUTH_SECRET`, `WAREHOUSE_SECRET`, `OPS_SECRET` (all different, 16+ characters, `openssl rand -hex 24`), optional `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_NBA_MODEL`, `LLM_MAX_TOTAL_TOKENS`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `SETUHAUL_DEMO_START`, `SETUHAUL_DOMAIN` (defaults to `54-79-94-55.sslip.io`), `SETUHAUL_IMAGE` (rollback only, below). `SETUHAUL_ENV=prod` and `SETUHAUL_RECONCILE=off` are fixed in `docker-compose.prod.yml` (prod refuses to start without a valid `SETUHAUL_DEMO_START`; the bad-data sweep is the ops screen button).
+**GHCR package visibility:** a package pushed by Actions is PRIVATE by default and linked to the repository, so the server needs the one-time `docker login` above. (Making it public removes the login but publishes the image; do not, the repository is private course material.) If the pull ever says "denied", the token expired or lacks `read:packages`: `server_update.sh` then logs `PULL FAILED` and the running version stays up.
+**Ports:** the security group needs 80 and 443 open to the internet (certificate and site) and 22 from your IP only.
+
+### Day to day
+- **Redeploy by hand right now:** `cd ~/setuhaul/deploy && ./server_update.sh` (or `docker compose -f docker-compose.prod.yml pull app && docker compose -f docker-compose.prod.yml up -d`). Watch: `tail -f ~/deploy.log`. The database volume is kept.
+- **Roll back:** find the good commit sha in GitHub (Actions run, or the package page), then on the server add one line to `deploy/.env`: `SETUHAUL_IMAGE=ghcr.io/padiyaryadav/setuhaul:<sha>` and run `./server_update.sh`. The cron keeps pulling that fixed tag, so it stays rolled back. To follow `main` again, delete that line. (Cron cannot undo a rollback, but a new push to `main` will not reach the server while the line is there.)
+- **Login (OTP) code:** it does NOT appear in the logs: there is no SMS, a demo driver's 6-digit code is generated on demand (valid about 5 to 10 minutes): `docker compose -f docker-compose.prod.yml exec app python scripts/issue_token.py --otp DRV012`. Warehouse and ops use their secrets from `deploy/.env`. App logs: `docker compose -f docker-compose.prod.yml logs -f --tail=100 app`.
+- **Reset the demo data** (before a rehearsal or the real demo; the demo clock restarts with the app):
+  ```
+  cd ~/setuhaul/deploy && C="docker compose -f docker-compose.prod.yml"
+  $C stop app && $C run --rm --no-deps app python scripts/reset_demo.py --db /data/setuhaul_work.db --yes && $C up -d app
+  ```
+- **SQLite backup:** `deploy/backup_db.sh` (the cron line above) writes a consistent copy (SQLite online backup) to `~/setuhaul-backups/`, 14 days kept, one line in `~/backup.log`. It is on the SAME disk: copy it off the server (`scp`) before anything risky. Restore: `stop app`, `docker cp <file> $(docker compose -f docker-compose.prod.yml ps -aq app):/data/setuhaul_work.db`, `up -d app`.
+- Limits unchanged: one instance, one SQLite file (competing drivers share one database), no failover.
+
+## Older path: build on the server (t3.micro)
 **What this is:** one small server running two containers: the app (FastAPI plus one SQLite file on a persistent volume) and Caddy (automatic HTTPS). Nothing in the repo or the image holds a secret; the three login secrets and the model key live in `deploy/.env` on the server only.
 **What it is not:** Bedrock, AgentCore, Cognito or a shared database. Competing drivers must write to ONE database, so the honest design is one container with a volume. That is also the limit: one instance, no backups, no failover (`docs/decision-register.md`, assumptions).
 **Cost:** a t3.micro, a 20 GiB volume and a public IPv4 address are billed per hour while they exist (the instance may be inside a free-tier allowance on a new account: check the Billing console). Set a budget alarm FIRST and tear everything down afterwards (section 9).
