@@ -121,7 +121,7 @@ def test_an_older_point_somewhere_else_is_refused(conn):
     _insert(conn, "DRV012", 26.9, 75.8, NOW)
     with pytest.raises(fleet.Rejected) as e:
         fleet.validate_shared(conn, "DRV012", 27.5, 75.8, NOW - timedelta(minutes=1), NOW)
-    assert e.value.code == "SPEED_JUMP" or e.value.code == "OLDER_THAN_LAST"
+    assert e.value.code == "OLDER_THAN_LAST"
 
 
 def test_only_the_latest_n_points_are_kept(conn, monkeypatch):
@@ -262,3 +262,10 @@ def test_positions_are_not_logged_exactly(client, caplog):
 def test_csp_allows_only_the_tile_host_for_images(client):
     csp = client.get("/app").headers["content-security-policy"]
     assert "img-src 'self' data: https://tile.openstreetmap.org" in csp and "'unsafe-inline'" not in csp and "script-src 'self'" in csp
+
+
+def test_a_driver_without_a_trip_in_progress_cannot_share_a_position(client):
+    c = db.connect()
+    c.execute("UPDATE shipments SET current_status='COMPLETED' WHERE driver_id='DRV012'")
+    c.close()
+    assert client.post("/driver/position", json={"lat": 26.9, "lon": 75.8}, headers=drv("DRV012")).status_code in (401, 403)

@@ -24,5 +24,8 @@ Ops role only; phones masked; positions in logs rounded to 2 decimals (about 1 k
 | OpenStreetMap data and tiles | ODbL; tile usage policy | demo volume only (a handful of viewers), attribution shown on the map; production would use a paid or self-hosted tile source |
 | Everything else | none added | no new Python dependency, no paid API |
 
+## Privacy note
+Ops sees the position of a named driver (phone masked, position rounded to 4 decimals, about 11 m). It is shown only to the ops role, never sent to the model, never in traces, and logged only rounded to 2 decimals. City and facility coordinates in `fleet.py` are approximate, simulation-only inputs. `GET /ops/fleet` writes simulated points on read (config `SETUHAUL_SIMULATE_POSITIONS=off` for any deployment that must not show simulated data).
+
 ## Known limits (say them)
 Straight-line distance understates roads; speed is an average, not measured; positions are simulated; the origin coordinates are approximate; no live GPS feed; one trip per driver is tracked. Phase two: driver-shared GPS from a phone, road routing, per-lane speeds.

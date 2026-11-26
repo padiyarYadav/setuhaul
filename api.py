@@ -274,10 +274,9 @@ def driver_position(body: PositionIn, p: auth.Principal = Depends(current_sessio
     conn = db.connect()
     try:
         try:
-            fleet.validate_shared(conn, p.subject, body.lat, body.lon, at, now)
+            fleet.submit_shared(conn, p.subject, body.lat, body.lon, at, now)
         except fleet.Rejected as e:
             raise HTTPException(status_code=422, detail=f"position refused: {e.code}")
-        fleet.store(conn, p.subject, body.lat, body.lon, at, "DRIVER_SHARED")
     finally:
         conn.close()
     log.info("position accepted lat~%s lon~%s", fleet.log_round(body.lat), fleet.log_round(body.lon))

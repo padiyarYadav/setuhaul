@@ -104,8 +104,19 @@ def _prune(conn: sqlite3.Connection, driver_id: str) -> None:
 def store(conn: sqlite3.Connection, driver_id: str, lat: float, lon: float, recorded_at: datetime, source: str) -> None:
     """Insert one point and prune to the latest N, in one transaction."""
     with db.immediate(conn):
-        conn.execute("INSERT INTO driver_positions(driver_id,lat,lon,recorded_at,source) VALUES (?,?,?,?,?)", (driver_id, lat, lon, db.iso(recorded_at), source))
-        _prune(conn, driver_id)
+        _insert_tx(conn, driver_id, lat, lon, recorded_at, source)
+
+
+def _insert_tx(conn, driver_id, lat, lon, recorded_at, source) -> None:
+    conn.execute("INSERT INTO driver_positions(driver_id,lat,lon,recorded_at,source) VALUES (?,?,?,?,?)", (driver_id, lat, lon, db.iso(recorded_at), source))
+    _prune(conn, driver_id)
+
+
+def submit_shared(conn: sqlite3.Connection, driver_id: str, lat: float, lon: float, recorded_at: datetime, now: datetime) -> None:
+    """Validate against the previous point and insert in ONE transaction, so two parallel posts cannot both pass the speed-jump check against the same previous point."""
+    with db.immediate(conn):
+        validate_shared(conn, driver_id, lat, lon, recorded_at, now)
+        _insert_tx(conn, driver_id, lat, lon, recorded_at, "DRIVER_SHARED")
 
 
 def validate_shared(conn: sqlite3.Connection, driver_id: str, lat: float, lon: float, recorded_at: datetime, now: datetime) -> None:
@@ -124,10 +135,12 @@ def validate_shared(conn: sqlite3.Connection, driver_id: str, lat: float, lon: f
     if prev is not None:
         dt_h = (recorded_at - sc._dt(prev["recorded_at"])).total_seconds() / 3600
         dist = haversine_km(prev["lat"], prev["lon"], lat, lon)
-        if dt_h <= 0:
+        if dt_h < 0:
+            raise Rejected("OLDER_THAN_LAST")               # earlier than the newest stored point: refused
+        if dt_h == 0:
             if dist > 0.1:
-                raise Rejected("OLDER_THAN_LAST")           # an older or same-instant point that is somewhere else: refused
-        elif dist / dt_h > config.max_speed_jump_kmh():
+                raise Rejected("OLDER_THAN_LAST")           # the same instant somewhere else: refused
+        elif dt_h > 0 and dist / dt_h > config.max_speed_jump_kmh():
             raise Rejected("SPEED_JUMP")
 
 
