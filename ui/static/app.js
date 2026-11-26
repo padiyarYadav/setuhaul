@@ -32,7 +32,7 @@ function hhmm(iso) { return iso ? String(iso).slice(11, 16) : ""; }
 function nowIst() { return new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST"; }
 function uuid() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2); }
 var toastTimer = null;
-function toast(t) { var e = document.getElementById("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(function () { e.classList.add("hidden"); }, 3500); }
+function toast(t, ms) { var e = document.getElementById("toast"); e.textContent = t; e.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(function () { e.classList.add("hidden"); }, ms || 3500); }
 function store(k, v) { try { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
 function load(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
 
@@ -83,12 +83,24 @@ function showLogin(msg, kind) {
     var form = h("form", { class: "col", onsubmit: submit });
     if (tab === "driver") form.append(h("div", {}, h("label", { for: "ph" }, "Phone number"), h("input", { id: "ph", type: "tel", autocomplete: "tel", required: true, placeholder: "+91 98765 43210" })),
       h("div", {}, h("label", { for: "cd" }, "6-digit code"), h("input", { id: "cd", inputmode: "numeric", maxlength: 6, minlength: 6, required: true, autocomplete: "one-time-code" })),
-      h("p", { class: "muted small" }, "Your code comes from your carrier."));
+      h("button", { class: "btn ghost", type: "button", id: "sendcode", onclick: sendCode }, "Send code"),
+      h("p", { class: "muted small", id: "codehint" }, "We text a 6-digit code to the number on file."));
     else form.append(h("div", {}, h("label", { for: "sec" }, "Access secret"), h("input", { id: "sec", type: "password", required: true, autocomplete: "current-password" })));
     var btn = h("button", { class: "btn primary", type: "submit" }, "Sign in");
     form.append(btn);
     box.append(h("div", { class: "row" }, h("span", { class: "logo" }, "S"), h("h1", {}, "SetuHaul Exceptions")), tabs, err, form, footer());
     if (msg) { err.textContent = msg; err.classList.remove("hidden"); }
+    function sendCode() {   // DEMO: the server returns the code instead of texting it; show it as the "SMS" toast right here
+      var ph = document.getElementById("ph").value, b = document.getElementById("sendcode");
+      if (ph.replace(/\D/g, "").length < 7) { toast("Enter your phone number first."); return; }
+      b.disabled = true;
+      api("POST", "/auth/request-code", { phone: ph }).then(function (r) {
+        b.disabled = false;
+        if (r.status === 200) { toast("SMS from SetuHaul: your code is " + r.body.demo_code + " (demo, valid " + r.body.valid_minutes + " min)", 15000); document.getElementById("cd").focus(); }
+        else if (r.status === 429) toast("Too many requests. Wait a minute and try again.");
+        else document.getElementById("codehint").textContent = "Your code comes from your carrier.";
+      }).catch(function () { b.disabled = false; toast("Cannot reach the service."); });
+    }
     function submit(e) {
       e.preventDefault(); btn.disabled = true;
       var p = tab === "driver"
