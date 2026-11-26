@@ -76,7 +76,7 @@ function showLogin(msg, kind) {
   var box = h("div", { class: "login" });
   function draw() {
     box.textContent = "";
-    var tabs = h("div", { class: "tabs", role: "tablist" }, ["driver", "warehouse", "ops"].map(function (t) {
+    var tabs = h("div", { class: "tabs", role: "tablist" }, ["driver", "staff"].map(function (t) {
       return h("button", { class: "tab" + (t === tab ? " on" : ""), role: "tab", onclick: function () { tab = t; msg = null; draw(); } }, t[0].toUpperCase() + t.slice(1));
     }));
     var err = h("div", { class: "err hidden", role: "alert" });
@@ -85,7 +85,8 @@ function showLogin(msg, kind) {
       h("div", {}, h("label", { for: "cd" }, "6-digit code"), h("input", { id: "cd", inputmode: "numeric", maxlength: 6, minlength: 6, required: true, autocomplete: "one-time-code" })),
       h("button", { class: "btn ghost", type: "button", id: "sendcode", onclick: sendCode }, "Send code"),
       h("p", { class: "muted small", id: "codehint" }, "We text a 6-digit code to the number on file."));
-    else form.append(h("div", {}, h("label", { for: "sec" }, "Access secret"), h("input", { id: "sec", type: "password", required: true, autocomplete: "current-password" })));
+    else form.append(h("div", {}, h("label", { for: "un" }, "Username"), h("input", { id: "un", required: true, autocomplete: "username", maxlength: 40 })),
+      h("div", {}, h("label", { for: "sec" }, "Password"), h("input", { id: "sec", type: "password", required: true, autocomplete: "current-password" })));
     var btn = h("button", { class: "btn primary", type: "submit" }, "Sign in");
     form.append(btn);
     box.append(h("div", { class: "row" }, h("span", { class: "logo" }, "S"), h("h1", {}, "SetuHaul Exceptions")), tabs, err, form, footer());
@@ -105,7 +106,7 @@ function showLogin(msg, kind) {
       e.preventDefault(); btn.disabled = true;
       var p = tab === "driver"
         ? api("POST", "/auth/login", { phone: document.getElementById("ph").value, code: document.getElementById("cd").value })
-        : api("POST", "/auth/operator-login", { role: tab, secret: document.getElementById("sec").value });
+        : api("POST", "/auth/staff-login", { username: document.getElementById("un").value, password: document.getElementById("sec").value });
       p.then(function (r) {
         btn.disabled = false;
         if (r.status === 200) { S.token = r.body.token; S.role = r.body.role; store("tok", S.token); store("role", S.role); route(); return; }
@@ -116,7 +117,7 @@ function showLogin(msg, kind) {
   }
   draw(); mount(box);
 }
-function route() { if (S.role === "driver") showChat(); else if (S.role === "warehouse") showWarehouse(); else if (S.role === "ops") showOps("handoffs"); else showLogin(); }
+function route() { if (S.role === "driver") showChat(); else if (S.role === "warehouse") showWarehouse(); else if (S.role === "ops" || S.role === "admin") showOps("handoffs"); else showLogin(); }
 
 // ---------------------------------------------------------------- driver chat
 function showChat() {
@@ -214,7 +215,7 @@ function showChat() {
 // ---------------------------------------------------------------- warehouse queue
 var REASONS = { SLOT_PASSED: "That slot has already passed.", NOT_PENDING: "Already handled.", NOT_FOUND: "That request no longer exists.", SLOT_TAKEN: "The slot is no longer free." };
 function showWarehouse() {
-  var canAct = S.role === "warehouse";
+  var canAct = S.role === "warehouse" || S.role === "admin";
   var body = h("div", {}), count = h("span", { class: "badge b-MEDIUM" });
   var stale = h("span", { class: "muted small" });
   function load() {
@@ -251,15 +252,92 @@ function showWarehouse() {
     });
   }
   var extra = [h("span", { class: "dot", title: "Auto-refresh" }), h("span", { class: "muted small" }, "Auto-refresh 15s"), stale, h("button", { class: "btn ghost sm", onclick: function () { load(); toast("Refreshed at " + nowIst()); } }, "Refresh")];
-  var nav = S.role === "ops" ? opsTabs("warehouse") : null;
-  mount(h("div", {}, topbar("Role: " + (S.role === "ops" ? "Ops (read-only)" : "Warehouse"), extra), h("main", { class: "wide col", style: "gap:16px" }, nav,
+  var nav = (S.role === "ops" || S.role === "admin") ? opsTabs("warehouse") : null;
+  mount(h("div", {}, topbar("Role: " + (S.role === "ops" ? "Ops (read-only)" : S.role === "admin" ? "Admin" : "Warehouse"), extra), h("main", { class: "wide col", style: "gap:16px" }, nav,
     h("div", { class: "row between" }, h("div", {}, h("h2", {}, "Warehouse dock requests"), h("p", { class: "muted small", style: "margin:0" }, "All times 24h IST (Asia/Kolkata). Confirm or reject before expiry.")), count), body), footer()));
   load(); every(15000, load);
 }
 function opsTabs(on) {
-  return h("div", { class: "tabs" }, [["handoffs", "Hand-offs"], ["warehouse", "Warehouse queue"], ["fleet", "Fleet map"]].map(function (t) {
-    return h("button", { class: "tab" + (t[0] === on ? " on" : ""), onclick: function () { t[0] === "handoffs" ? showOps("handoffs") : t[0] === "warehouse" ? showWarehouse() : showFleet(); } }, t[1]);
+  var tabs = [["handoffs", "Hand-offs"], ["warehouse", "Warehouse queue"], ["fleet", "Fleet map"]];
+  if (S.role === "admin") tabs.push(["data", "Data"]);
+  return h("div", { class: "tabs" }, tabs.map(function (t) {
+    return h("button", { class: "tab" + (t[0] === on ? " on" : ""), onclick: function () { t[0] === "handoffs" ? showOps("handoffs") : t[0] === "warehouse" ? showWarehouse() : t[0] === "data" ? showData() : showFleet(); } }, t[1]);
   }));
+}
+
+// ---------------------------------------------------------------- admin data screen (CMS)
+function showData(selected) {
+  var side = h("div", { class: "col" }), main = h("div", { class: "col" }), charts = h("div", { class: "col" }), audit = h("div", { class: "col" });
+  var cur = { table: selected || "appointments", q: "", page: 1 };
+  function guard(r) { if (r.status === 403) { toast("Admin only."); return false; } return true; }
+  function loadOverview() {
+    api("GET", "/admin/overview").then(function (r) {
+      if (!guard(r)) return;
+      side.textContent = ""; charts.textContent = "";
+      side.append(h("h3", {}, "Tables and views"));
+      r.body.tables.forEach(function (t) {
+        side.append(h("button", { class: "chip" + (t.name === cur.table ? " on" : ""), onclick: function () { cur.table = t.name; cur.q = ""; cur.page = 1; loadOverview(); loadTable(); } },
+          t.name + " · " + t.rows + (t.kind === "view" ? " (view)" : "")));
+      });
+      Object.keys(r.body.breakdowns).forEach(function (label) {
+        var rows = r.body.breakdowns[label], total = rows.reduce(function (a, x) { return a + x.n; }, 0);
+        charts.append(h("div", { class: "card col" }, h("strong", {}, label), rows.map(function (x) {
+          return h("div", { class: "row" }, h("span", { class: "mono small" }, x.key + " · " + x.n), h("meter", { value: x.n, min: 0, max: total || 1 }));
+        })));
+      });
+    }).catch(function (e) { if (e.message !== "expired") toast("Cannot reach the service."); });
+  }
+  function loadTable() {
+    api("GET", "/admin/tables/" + cur.table + "?page=" + cur.page + "&q=" + encodeURIComponent(cur.q)).then(function (r) {
+      if (!guard(r)) return;
+      var d = r.body; main.textContent = "";
+      if (r.status !== 200) { main.append(h("p", { class: "muted" }, "Could not load this table.")); return; }
+      var search = h("input", { type: "search", placeholder: "Search this table", value: cur.q, "aria-label": "Search" });
+      search.addEventListener("keydown", function (e) { if (e.key === "Enter") { cur.q = search.value; cur.page = 1; loadTable(); } });
+      var ro = d.editable.length ? "Editable columns: " + d.editable.join(", ") + " (each edit is logged)" : "Read-only: this data changes only through the booking rules.";
+      main.append(h("div", { class: "row between" }, h("h3", {}, d.table + " (" + d.total + (d.capped ? "+" : "") + ")"), h("span", { class: "muted small" }, ro)), search);
+      var head = h("tr", {}, d.columns.map(function (c) { return h("th", {}, c + (d.editable.indexOf(c) >= 0 ? " ✎" : "")); }));
+      var body = d.rows.map(function (row) {
+        var key = d.key ? row[d.columns.indexOf(d.key)] : null;
+        return h("tr", {}, row.map(function (v, i) {
+          var col = d.columns[i], td = h("td", { class: "mono small" }, v === null ? "∅" : String(v));
+          if (key !== null && d.editable.indexOf(col) >= 0) {
+            td.classList.add("editable"); td.title = "Click to edit";
+            td.addEventListener("click", function () { editCell(td, d.table, key, col, v); });
+          }
+          return td;
+        }));
+      });
+      main.append(h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), h("tbody", {}, body))));
+      main.append(h("div", { class: "row between" },
+        h("button", { class: "btn ghost sm", disabled: d.page <= 1, onclick: function () { cur.page--; loadTable(); } }, "Previous"),
+        h("span", { class: "muted small" }, "Page " + d.page + " of " + d.pages),
+        h("button", { class: "btn ghost sm", disabled: d.page >= d.pages, onclick: function () { cur.page++; loadTable(); } }, "Next")));
+    }).catch(function (e) { if (e.message !== "expired") toast("Cannot reach the service."); });
+  }
+  function editCell(td, table, key, col, old) {
+    var inp = h("input", { value: old === null ? "" : String(old), "aria-label": "New value for " + col, maxlength: 80 });
+    var save = h("button", { class: "btn primary sm", onclick: function () {
+      save.disabled = true;
+      api("PATCH", "/admin/tables/" + table + "/rows/" + encodeURIComponent(key), { column: col, old: old === null ? null : String(old), new: inp.value }).then(function (r) {
+        if (r.status === 200) { toast("Saved. Logged in the audit list."); loadTable(); loadAudit(); }
+        else if (r.status === 409) { toast("Someone changed this row. Reloaded; try again."); loadTable(); }
+        else { save.disabled = false; toast(r.status === 422 ? "That value is not valid for this field." : "Not allowed."); }
+      }).catch(function (e) { save.disabled = false; if (e.message !== "expired") toast("Cannot reach the service. Nothing changed."); });
+    } }, "Save");
+    td.textContent = ""; td.append(inp, h("div", { class: "row" }, save, h("button", { class: "btn ghost sm", onclick: loadTable }, "Cancel")));
+    inp.focus();
+  }
+  function loadAudit() {
+    api("GET", "/admin/audit").then(function (r) {
+      if (r.status !== 200) return;
+      audit.textContent = ""; audit.append(h("h3", {}, "Recent edits"));
+      if (!r.body.entries.length) audit.append(h("p", { class: "muted small" }, "No edits yet."));
+      r.body.entries.slice(0, 10).forEach(function (e) { audit.append(h("div", { class: "mono small" }, e.at.slice(0, 19).replace("T", " ") + " · " + e.who + " · " + e.table + "." + e.column + " " + e.key + ": " + e.old + " → " + e.new)); });
+    });
+  }
+  mount(h("div", {}, topbar("Role: Admin · Data", null), h("main", { class: "wide col" }, opsTabs("data"), h("div", { class: "split" }, h("section", { class: "col" }, side, charts), h("section", { class: "col" }, main, audit)), footer())));
+  loadOverview(); loadTable(); loadAudit();
 }
 
 // ---------------------------------------------------------------- ops hand-offs

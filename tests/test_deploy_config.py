@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_prod_without_the_demo_clock_fails_loudly(monkeypatch):
     monkeypatch.setenv("SETUHAUL_ENV", "prod")
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-long-admin-password")
     monkeypatch.delenv("SETUHAUL_DEMO_START", raising=False)
     with pytest.raises(RuntimeError) as e:
         config.check_startup()
@@ -23,13 +24,26 @@ def test_prod_without_the_demo_clock_fails_loudly(monkeypatch):
 @pytest.mark.parametrize("bad", ["", "   ", "tomorrow", "2026-08-04T10:15:00"])     # missing, blank, not a time, no timezone
 def test_prod_rejects_a_missing_or_malformed_demo_start(monkeypatch, bad):
     monkeypatch.setenv("SETUHAUL_ENV", "prod")
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-long-admin-password")
     monkeypatch.setenv("SETUHAUL_DEMO_START", bad)
     with pytest.raises(RuntimeError):
         config.check_startup()
 
 
+def test_prod_requires_the_default_admin_password(monkeypatch):
+    monkeypatch.setenv("SETUHAUL_ENV", "prod")
+    monkeypatch.setenv("SETUHAUL_DEMO_START", "2026-08-04T10:15:00+05:30")
+    for bad in ("", "short"):
+        monkeypatch.setenv("ADMIN_PASSWORD", bad)
+        with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
+            config.check_startup()
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-long-admin-password")
+    config.check_startup()
+
+
 def test_prod_with_a_good_demo_start_and_development_without_one_both_start(monkeypatch):
     monkeypatch.setenv("SETUHAUL_ENV", "prod")
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-long-admin-password")
     monkeypatch.setenv("SETUHAUL_DEMO_START", "2026-08-04T10:15:00+05:30")
     config.check_startup()
     monkeypatch.setenv("SETUHAUL_ENV", "")
@@ -66,7 +80,7 @@ def test_the_deploy_example_matches_the_rules_and_holds_no_secret():
     text = (ROOT / "deploy" / "demo.env.example").read_text()
     lines = {l.split("=", 1)[0]: l.split("=", 1)[1] for l in text.splitlines() if "=" in l and not l.startswith("#")}
     assert lines["SETUHAUL_ENV"] == "prod" and lines["SETUHAUL_RECONCILE"] == "off" and lines["SETUHAUL_DEMO_START"].startswith("2026-08-04")
-    assert not any(k in lines for k in ("AUTH_SECRET", "WAREHOUSE_SECRET", "OPS_SECRET", "OPENROUTER_API_KEY", "LANGSMITH_API_KEY"))
+    assert not any(k in lines for k in ("AUTH_SECRET", "ADMIN_PASSWORD", "STAFF_ACCOUNTS", "WAREHOUSE_SECRET", "OPS_SECRET", "OPENROUTER_API_KEY", "LANGSMITH_API_KEY"))
 
 
 def test_reset_demo_replaces_the_database_only_with_yes_and_never_the_supplied_one(tmp_path):
@@ -118,6 +132,7 @@ def test_an_unknown_environment_name_is_refused_not_ignored(monkeypatch, value):
 def test_a_demo_start_with_spaces_works_the_same_in_the_check_and_the_clock(monkeypatch):
     import clock
     monkeypatch.setenv("SETUHAUL_ENV", "prod")
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-long-admin-password")
     monkeypatch.setenv("SETUHAUL_DEMO_START", "  2026-08-04T10:05:00+05:30 ")
     config.check_startup()
     assert clock.now().strftime("%Y-%m-%d") == "2026-08-04"

@@ -2,6 +2,7 @@
 tool argument or the model. Stand-in for Cognito/JWT on AWS (decided: deploy on AWS later). Secret: AUTH_SECRET env var."""
 import hashlib
 import hmac
+import os
 import re
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,40}")  # used with fullmatch: no trailing newline
@@ -49,13 +50,13 @@ def verify_token(token: str, secret: str, now_epoch: int) -> str | None:
 # (user pool, phone verification, groups); the endpoints' role checks stay the same.
 from dataclasses import dataclass
 
-ROLES = ("warehouse", "ops")
+ROLES = ("warehouse", "ops", "admin")   # admin sits above both (api.require lets it through every role check)
 OTP_WINDOW_S = 300
 
 
 @dataclass(frozen=True)
 class Principal:
-    role: str       # driver | warehouse | ops
+    role: str       # driver | warehouse | ops | admin
     subject: str    # driver id, or an operator label
     session: str | None = None   # drivers only: the login session id
 
@@ -103,3 +104,49 @@ def verify_otp(driver_id: str, code: str, secret: str, now_epoch: int) -> bool:
     for back in (0, 1):   # always evaluate both windows: constant work
         ok |= hmac.compare_digest(code.encode(), otp_code(driver_id, secret, now_epoch - back * OTP_WINDOW_S).encode())
     return ok
+
+
+# ---- staff accounts (replaces the shared WAREHOUSE_SECRET / OPS_SECRET passwords) -----------------------------------------------------
+# STAFF_ACCOUNTS (server environment only) = comma-separated `username:role:salt_hex:scrypt_hex`. No `$` in the format, so compose and .env never mangle it.
+# Make an entry with `python scripts/make_staff_user.py <username> <role>` (asks for the password, never echoes it). Passwords are never stored, only salted scrypt hashes.
+_SCRYPT = dict(n=2**14, r=8, p=1, dklen=32)
+
+
+def hash_password(password: str, salt: bytes | None = None) -> tuple[str, str]:
+    salt = salt if salt is not None else os.urandom(16)
+    return salt.hex(), hashlib.scrypt(password.encode(), salt=salt, **_SCRYPT).hex()
+
+
+def parse_accounts(raw: str) -> dict[str, tuple[str, str, str]]:
+    """{username: (role, salt_hex, hash_hex)}. A malformed entry is skipped (that account simply cannot log in), never half-trusted."""
+    out: dict[str, tuple[str, str, str]] = {}
+    for entry in (raw or "").split(","):
+        parts = entry.strip().split(":")
+        if len(parts) != 4:
+            continue
+        user, role, salt, digest = parts
+        try:
+            bytes.fromhex(salt), bytes.fromhex(digest)
+        except ValueError:
+            continue
+        if role in ROLES and _ID.fullmatch(user) and len(digest) == 64 and salt:
+            out[user] = (role, salt, digest)
+    return out
+
+
+_DUMMY = hash_password("not-a-real-password", b"\x00" * 16)
+
+
+def check_staff(accounts: dict, username: str, password: str) -> str | None:
+    """The role for a correct username and password, else None. Does the same work for an unknown user (no timing hint about which usernames exist)."""
+    role, salt, digest = accounts.get(username, ("", *_DUMMY))
+    _, got = hash_password(password, bytes.fromhex(salt))
+    ok = hmac.compare_digest(got.encode(), digest.encode())
+    return role if ok and role else None
+
+
+def check_bootstrap_admin(username: str, password: str, env_user: str, env_password: str) -> bool:
+    """The default admin from ADMIN_USERNAME / ADMIN_PASSWORD (environment only, like AUTH_SECRET). Both comparisons always run (no hint which part was wrong)."""
+    u = hmac.compare_digest(username.encode(), env_user.encode())
+    p = hmac.compare_digest(password.encode(), env_password.encode())
+    return bool(u and p and len(env_password) >= 12)

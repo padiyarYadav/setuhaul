@@ -41,10 +41,10 @@ def test_the_ui_never_puts_data_into_html():
 def test_the_ui_only_calls_routes_that_exist(client):
     js = (ROOT / "ui" / "static" / "app.js").read_text()
     paths = set(re.findall(r'"(/(?:auth|chat|warehouse|ops)[^"]*)"', js))
-    assert {"/chat", "/auth/login", "/auth/operator-login", "/warehouse/requests", "/ops/handoffs"} <= paths
+    assert {"/chat", "/auth/login", "/auth/staff-login", "/warehouse/requests", "/ops/handoffs"} <= paths
     for p in paths:
         # every route answers (401/403/422 are fine: it exists); a 404 or 405 means the UI points at nothing
-        r = client.post(p, json={}) if p in ("/chat", "/auth/login", "/auth/request-code", "/auth/operator-login", "/ops/reconcile", "/ops/ladder") else client.get(p.rstrip("/"))
+        r = client.post(p, json={}) if p in ("/chat", "/auth/login", "/auth/request-code", "/auth/staff-login", "/auth/operator-login", "/ops/reconcile", "/ops/ladder") else client.get(p.rstrip("/"))
         assert r.status_code not in (404, 405), p
 
 
