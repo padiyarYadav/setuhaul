@@ -536,7 +536,10 @@ def _refresh_handoff(ctx: ToolContext, exception_id: str, shipment_id: str | Non
             body = json.loads(msg["message_body"])
         except ValueError:
             return
-        body.setdefault("updates", []).append({"at": db.iso(ctx.now), "summary": UNTRUSTED + summary})   # the original summary stays in the record
+        ups = body.setdefault("updates", [])
+        if not ups or ups[-1].get("summary") != UNTRUSTED + summary:   # a flood of identical messages adds nothing
+            ups.append({"at": db.iso(ctx.now), "summary": UNTRUSTED + summary})   # the original summary stays in the record
+        del ups[:-20]                                                  # only the last 20 updates are kept
         body["summary"] = UNTRUSTED + summary
         body["updated_at"] = db.iso(ctx.now)
         body["update_count"] = int(body.get("update_count", 0)) + 1

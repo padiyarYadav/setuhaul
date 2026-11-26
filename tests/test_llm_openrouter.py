@@ -329,15 +329,16 @@ def test_a_provider_outage_becomes_a_safe_reply_and_a_handoff(conn):
 # ---- provider selection ---------------------------------------------------------------------------------------------------
 def test_get_llm_uses_openrouter_only_when_configured_and_shares_one_client(monkeypatch):
     import api
-    from llm import NotConfigured
+    from llm import ModelUnavailable, UnavailableLLM
     api._openrouter.cache_clear()
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_MODEL", raising=False)
-    with pytest.raises(NotConfigured):
-        api.get_llm()
+    none = api.get_llm()
+    assert isinstance(none, UnavailableLLM)                                                  # no model: a stand-in whose every call raises, so the code-only paths answer
+    with pytest.raises(ModelUnavailable):
+        none.complete([], [])
     monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
-    with pytest.raises(NotConfigured):                                                       # a key without a model is not enough
-        api.get_llm()
+    assert isinstance(api.get_llm(), UnavailableLLM)                                         # a key without a model is not enough
     monkeypatch.setenv("OPENROUTER_MODEL", "test/model")
     a, b = api.get_llm(), api.get_llm()
     assert isinstance(a, OpenRouterLLM) and a is b                                           # one client: the token budget is process-wide

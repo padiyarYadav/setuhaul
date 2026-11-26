@@ -10,7 +10,9 @@ import agent
 import capacity
 import chat_store
 import claims
+import degraded
 import reconcile
+import redact
 import db
 import guardrails
 import status as status_mod
@@ -41,7 +43,7 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
     shown_notices = [n["id"] for n in chat_store.unread_notices(conn, driver_id)]   # told to the driver in THIS reply (case state), then marked read
     ctx = tools.ToolContext(conn=conn, driver_id=driver_id, now=now, thread_id=thread_id, message_id=ref,
                             turn_key=external_message_id or ref, user_text=text)
-    status, names = "ok", []
+    status, names, degraded_reply = "ok", [], False
     opts_before = ui_state.options_count(conn, thread_id)
     try:
         if status_mod.is_status_question(text):
@@ -56,11 +58,24 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             if capture is not None:
                 capture.extend(reply.tool_trace)
     except Exception as e:  # noqa: BLE001 - provider outage, database error, bug: never strand the driver
-        log.error("agent turn failed: %s", type(e).__name__)   # the type only: no message text, no driver data
-        status, reply_text = "error", agent.FALLBACK
-        res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant had a technical problem."})
-        if "error" in res:
-            log.error("escalation after a failed turn also failed: %s", res["error"])
+        log.error("agent turn failed: degraded_reason=%s", type(e).__name__)   # the type only: no message text, no driver data; ModelUnavailable is an outage, anything else is a bug
+        handled = None
+        try:   # the model is out (or broke): what code can answer alone, it answers (safety, penalty, a yes/no to a hold, an option pick)
+            handled = degraded.handle(ctx, text)
+        except Exception as e2:  # noqa: BLE001
+            log.error("degraded handling failed: %s", type(e2).__name__)
+        if handled is not None:
+            reply_text, trace = handled
+            degraded_reply = True
+            names = ["degraded:" + t["name"] for t in trace]
+            reply = None
+            if capture is not None:
+                capture.extend(trace)
+        else:   # nothing code can answer: a person gets the driver's own words, and the driver is told so
+            status, reply_text = "error", agent.FALLBACK
+            res = tools.call_tool(ctx, "escalate_to_human", {"reason_code": "OTHER", "summary": "The assistant was unavailable and could not answer. Driver message: " + redact.mask_phones_in_text(text)[:300]})
+            if "error" in res:
+                log.error("escalation after a failed turn also failed: %s", res["error"])
     if status == "ok" and reply is not None and reply_text != agent.FALLBACK:   # the fixed fallback is written by the system after it escalated
         # claim versus action: the reply may not say something happened unless a tool succeeded (or the records already say so)
         try:
@@ -103,7 +118,8 @@ def handle_chat(conn: sqlite3.Connection, llm: LLM, driver_id: str, text: str, n
             log.error("could not store the reply (attempt %d): %s", attempt, type(e).__name__)
     if status == "ok":
         try:
-            chat_store.mark_notices_read(conn, shown_notices)
+            if not degraded_reply:   # a code-only reply does not mention the notices: leave them for the next full reply
+                chat_store.mark_notices_read(conn, shown_notices)
         except sqlite3.Error as e:
             log.error("could not mark notices read: %s", type(e).__name__)
     try:   # facts for the screen, read from the database (never from the reply text); a failure here must not lose the reply

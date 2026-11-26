@@ -349,14 +349,14 @@ def test_chat_input_limits_and_missing_secret(api_client, monkeypatch):
     assert api_client.post("/chat", json={"message": "hi"}, headers=bearer("DRV012")).status_code == 503
 
 
-def test_no_model_configured_is_a_clean_503(tmp_path, monkeypatch):
+def test_no_model_configured_is_a_degraded_answer_not_a_503(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "vol" / "x.db"))
     monkeypatch.setenv("AUTH_SECRET", SECRET)
     import api
     api.app.dependency_overrides.clear()
     with TestClient(api.app) as c:
         r = c.post("/chat", json={"message": "hi"}, headers=bearer("DRV012"))
-    assert r.status_code == 503 and "not available" in r.text
+    assert r.status_code == 200 and r.json()["status"] == "error" and "operations team" in r.json()["reply"]        # an unanswerable message becomes a hand-off, never a dead app
 
 
 # ---- demo clock, container contents ------------------------------------------------------------------------------------

@@ -34,7 +34,7 @@ import ladder
 import redact
 import service
 import trips
-from llm import LLM, NotConfigured
+from llm import LLM, NotConfigured, UnavailableLLM
 
 VERSION = "0.3.0"
 ID_RE = r"^[A-Za-z0-9_-]{1,60}$"
@@ -97,7 +97,7 @@ def get_llm() -> LLM:
     is process-wide). Amazon Bedrock (final deployment) gets its own adapter behind the same interface. Tests override this."""
     key, model = os.environ.get("OPENROUTER_API_KEY", ""), os.environ.get("OPENROUTER_MODEL", "")
     if not key or not model:
-        raise NotConfigured("no model configured")
+        return UnavailableLLM()   # no model: the code-routed paths (status, safety, penalty, a yes/no to a held slot, an option pick) still answer; the rest becomes a hand-off
     return _openrouter(key, model)
 
 
