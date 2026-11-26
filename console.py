@@ -41,26 +41,50 @@ def list_requests(conn: sqlite3.Connection, now: datetime) -> list[dict]:
         "SELECT a.appointment_id, a.shipment_id, a.slot_id, a.booked_at, a.replaced_appointment_id, s.priority_code, s.temperature_control_required AS reefer "
         "FROM appointments a JOIN shipments s ON s.shipment_id=a.shipment_id WHERE a.appointment_status='PENDING_CONFIRMATION' ORDER BY a.booked_at"):
         booked = sc._dt(r["booked_at"])
-        expires = booked + cap.PENDING_TTL
+        expires = booked + cap.pending_ttl()
         out.append({"appointment_id": r["appointment_id"], "shipment_id": r["shipment_id"], "slot": _slot_text(conn, r["slot_id"]),
                     "priority": r["priority_code"], "perishable": bool(r["reefer"]), "requested_at": booked.isoformat(), "expires_at": expires.isoformat(),
                     "lapsed": expires <= now, "replaces_existing": bool(r["replaced_appointment_id"]),
+                    "tentative_times": [f"{t['n']}. Dock {t['dock']} {str(t['start'])[11:16]}-{str(t['end'])[11:16]}" for t in _tentative(conn, r["appointment_id"])],
                     "system_proposal": (lambda m: m["subject"] if m else None)(conn.execute("SELECT subject FROM operational_messages WHERE appointment_id=? AND subject LIKE 'PROPOSED CHANGE%' "
                                                                                            "ORDER BY rowid DESC LIMIT 1", (r["appointment_id"],)).fetchone())})
     return out
 
 
-def confirm_request(conn, appointment_id: str, now: datetime, ref: str | None = None) -> dict:
+def confirm_request(conn, appointment_id: str, now: datetime, ref: str | None = None, alt_slot_id: str | None = None) -> dict:
     a = conn.execute("SELECT shipment_id, slot_id FROM appointments WHERE appointment_id=?", (appointment_id,)).fetchone()
-    res = cap.warehouse_confirm(conn, appointment_id, now, ref)
+    res = cap.warehouse_confirm(conn, appointment_id, now, ref, alt_slot_id=alt_slot_id)
     if a:
         drv = _driver_of(conn, a["shipment_id"])
         if drv and res.ok and not res.replayed:
-            chat_store.notify(conn, drv, f"The warehouse has CONFIRMED your slot: {_slot_text(conn, a['slot_id'])}.", now, "WAREHOUSE")
+            now_slot = conn.execute("SELECT slot_id FROM appointments WHERE appointment_id=?", (appointment_id,)).fetchone()["slot_id"]   # may be another tentative time
+            chat_store.notify(conn, drv, f"The warehouse has CONFIRMED your slot: {_slot_text(conn, now_slot)}.", now, "WAREHOUSE")
         elif drv and not res.ok and res.reason not in (cap.NOT_FOUND, cap.NOT_PENDING):
             chat_store.notify(conn, drv, f"The warehouse could not confirm your request for {_slot_text(conn, a['slot_id'])}: "
                                          f"{PLAIN.get(res.reason, 'it is no longer possible')}. Ask me for new options.", now, "WAREHOUSE")
     return {"ok": res.ok, "status": res.status, "reason": res.reason, "replayed": res.replayed}
+
+
+def _tentative(conn, appointment_id: str) -> list[dict]:
+    m = conn.execute("SELECT message_body FROM operational_messages WHERE appointment_id=? AND channel='EMAIL' AND subject LIKE 'Slot request%' ORDER BY rowid DESC LIMIT 1", (appointment_id,)).fetchone()
+    try:
+        return json.loads(m["message_body"]).get("tentative_times", []) if m else []
+    except (ValueError, AttributeError):
+        return []
+
+
+def email_reply(conn, appointment_id: str, choice: int | None, now: datetime) -> dict:
+    """The third-party facility's answer to the request email, DUMMY and not event-driven (someone calls this: the endpoint, or scripts/email_reply.py).
+    choice 1..n = accept that tentative time; None = decline. Anything else is refused. Unknown, expired and already-answered requests are handled by capacity."""
+    times = _tentative(conn, appointment_id)
+    if choice is None:
+        return reject_request(conn, appointment_id, now, "the facility declined the proposed times")
+    if not isinstance(choice, int) or isinstance(choice, bool) or not 1 <= choice <= max(len(times), 1):
+        return {"ok": False, "status": "", "reason": "BAD_CHOICE", "replayed": False}
+    slot = (times[choice - 1].get("slot_id") if times else None) if choice > 1 else None
+    if choice > 1 and not slot:
+        return {"ok": False, "status": "", "reason": "BAD_CHOICE", "replayed": False}      # a malformed or hand-edited email body never raises
+    return confirm_request(conn, appointment_id, now, f"EMAIL-REPLY-{choice}", alt_slot_id=slot)
 
 
 def reject_request(conn, appointment_id: str, now: datetime, reason: str = "") -> dict:

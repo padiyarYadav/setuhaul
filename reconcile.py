@@ -85,7 +85,7 @@ def reject_unusable_pending(conn: sqlite3.Connection, now: datetime) -> list[dic
     rows = conn.execute("SELECT a.appointment_id, a.shipment_id, a.slot_id, a.booked_at FROM appointments a JOIN shipments s ON s.shipment_id=a.shipment_id "
                         "WHERE a.appointment_status='PENDING_CONFIRMATION' ORDER BY CASE s.priority_code WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END, a.booked_at").fetchall()
     for a in _with_now(rows, now):
-        if sc._dt(a["booked_at"]) + cap.PENDING_TTL <= now:
+        if sc._dt(a["booked_at"]) + cap.pending_ttl() <= now:
             continue                                   # lapsed: rule (a) releases it
         f = _structural(conn, a)
         if f is None:

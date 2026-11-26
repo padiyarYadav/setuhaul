@@ -39,7 +39,7 @@ def structured(conn: sqlite3.Connection, driver_id: str, thread_id: str, now: da
                         (driver_id, db.iso(now))).fetchone()
     if appt:
         state = "REQUESTED" if appt["appointment_status"] == "PENDING_CONFIRMATION" else "CONFIRMED"
-        exp = (sc._dt(appt["booked_at"]) + cap.PENDING_TTL).isoformat() if state == "REQUESTED" else None
+        exp = (sc._dt(appt["booked_at"]) + cap.pending_ttl()).isoformat() if state == "REQUESTED" else None
         out["hold"] = {"state": state, "shipment_id": appt["ship"], "dock": appt["dock_code"], "start": _hm(appt["slot_start_ts"]), "end": _hm(appt["slot_end_ts"]), "expires_at": exp,
                        "seconds_left": max(0, int((sc._dt(exp) - now).total_seconds())) if exp else None}
     entries = [e for e in chat_store.system_entries(conn, thread_id, "options_shown")]
