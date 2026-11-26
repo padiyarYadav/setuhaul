@@ -17,11 +17,16 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+import config
 import db
 import scheduler as sc
 
 HOLD_TTL = timedelta(minutes=5)
-PENDING_TTL = timedelta(minutes=30)
+PENDING_TTL = timedelta(minutes=30)   # the DEFAULT only; the live value is pending_ttl() (SETUHAUL_PENDING_TTL_MIN)
+
+
+def pending_ttl() -> timedelta:
+    return timedelta(minutes=config.pending_ttl_minutes())
 
 # result reasons from this module (feasibility reasons from scheduler.py are passed through unchanged)
 NOT_FOUND = "NOT_FOUND"
@@ -217,6 +222,23 @@ def confirm_hold(conn: sqlite3.Connection, driver_id: str, hold_id: str, now: da
                      "AND appointment_id IN (SELECT appointment_id FROM slot_holds WHERE appointment_id IS NOT NULL)",
                      (_iso(now), _iso(now), h["shipment_id"]))
         appt_id = f"APT-{hold_id}"
+        fac = conn.execute("SELECT facility_id FROM appointment_slots WHERE slot_id=?", (h["slot_id"],)).fetchone()[0]
+        if config.facility_ownership(fac) == "OWN":
+            # our own facility: the driver's confirmed choice books DIRECTLY (no warehouse confirmation). Same one-swap as warehouse_confirm: the old appointment gives way
+            # in the same transaction, so the shipment always has exactly one current appointment.
+            try:
+                if cur:
+                    conn.execute(f"UPDATE appointments SET is_current=0, updated_at=? WHERE appointment_id=? AND appointment_status NOT IN ({sc.ACTIVE_IN})", (_iso(now), cur["appointment_id"], *ACTIVE))   # a finished row that is still 'current' must not block
+                    conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0, cancelled_at=?, cancellation_reason='RESCHEDULED', updated_at=? "
+                                 "WHERE appointment_id=? AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')", (_iso(now), _iso(now), cur["appointment_id"]))
+                conn.execute(
+                    "INSERT INTO appointments(appointment_id,shipment_id,slot_id,appointment_status,booking_source,is_current,booked_at,confirmed_at,"
+                    "warehouse_confirmation_ref,replaced_appointment_id,updated_at) VALUES (?,?,?,'CONFIRMED','DRIVER_CHAT',1,?,?,'OWN-DIRECT',?,?)",
+                    (appt_id, h["shipment_id"], h["slot_id"], _iso(now), _iso(now), cur["appointment_id"] if cur else None, _iso(now)))
+                conn.execute("UPDATE slot_holds SET hold_status='CONFIRMED', appointment_id=?, updated_at=? WHERE hold_id=?", (appt_id, _iso(now), hold_id))
+            except sqlite3.IntegrityError as e:
+                raise _unique_violation(e, hold_id=hold_id)
+            return Result(True, "CONFIRMED", hold_id=hold_id, appointment_id=appt_id, slot_ids=f.slot_ids, detail="booked directly: our own facility")
         try:
             conn.execute(
                 "INSERT INTO appointments(appointment_id,shipment_id,slot_id,appointment_status,booking_source,is_current,"
@@ -228,7 +250,7 @@ def confirm_hold(conn: sqlite3.Connection, driver_id: str, hold_id: str, now: da
         except sqlite3.IntegrityError as e:
             raise _unique_violation(e, hold_id=hold_id)
         return Result(True, "CONFIRMED_PENDING", hold_id=hold_id, appointment_id=appt_id, slot_ids=f.slot_ids,
-                      expires_at=now + PENDING_TTL, detail="waiting for the warehouse to confirm")
+                      expires_at=now + pending_ttl(), detail="waiting for the warehouse to confirm")
 
     res = _run(conn, txn)  # run first: ctx["shipment"] is filled inside the transaction
     return _with_alternatives(conn, driver_id, ctx.get("shipment"), now, res, latest_finish, eta)
@@ -252,7 +274,7 @@ def release_hold(conn: sqlite3.Connection, driver_id: str, hold_id: str, now: da
     return _run(conn, txn)
 
 
-def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: datetime, ref: str | None = None) -> Result:
+def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: datetime, ref: str | None = None, *, alt_slot_id: str | None = None) -> Result:
     """Warehouse confirms a pending appointment: re-check capacity (excluding itself) but NOT the truck's arrival clock
     (the warehouse is making the call), then swap the old appointment for the new one in the same transaction, leaving
     exactly one current appointment. Fails if the pending window expired.
@@ -268,13 +290,18 @@ def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: dateti
             return Result(True, "CONFIRMED", replayed=True, appointment_id=appointment_id, slot_ids=(a["slot_id"],))
         if a["appointment_status"] != "PENDING_CONFIRMATION":
             return _fail(NOT_PENDING, f"appointment is {a['appointment_status']}", appointment_id=appointment_id)
-        if sc._dt(a["booked_at"]) + PENDING_TTL <= now:
+        if sc._dt(a["booked_at"]) + pending_ttl() <= now:
             conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0, cancelled_at=?, "
                          "cancellation_reason='PENDING_EXPIRED', updated_at=? WHERE appointment_id=?",
                          (_iso(now), _iso(now), appointment_id))
             return _fail(PENDING_EXPIRED, "the warehouse did not confirm in time", appointment_id=appointment_id)
-        slot_end = sc._dt(conn.execute("SELECT slot_end_ts FROM appointment_slots WHERE slot_id=?", (a["slot_id"],)).fetchone()[0])
+        # the time being confirmed: the original, or (a third-party facility's reply) one of the OTHER tentative times. Every check below is about THAT slot.
+        alt = bool(alt_slot_id) and alt_slot_id != a["slot_id"]
+        target = alt_slot_id if alt else a["slot_id"]
+        slot_end = sc._dt(conn.execute("SELECT slot_end_ts FROM appointment_slots WHERE slot_id=?", (target,)).fetchone()[0])
         if slot_end <= now:  # the arrival clock is skipped for the warehouse, but a slot that is already over cannot be confirmed
+            if alt:   # a stale alternative changes nothing: the request stays as it is (the original time can still be accepted)
+                return _fail(SLOT_PASSED, "that tentative time is already over", appointment_id=appointment_id)
             conn.execute("UPDATE appointments SET appointment_status='REJECTED', is_current=0, cancelled_at=?, "
                          "cancellation_reason=?, updated_at=? WHERE appointment_id=?", (_iso(now), SLOT_PASSED, _iso(now), appointment_id))
             return _fail(SLOT_PASSED, "the slot is already over", appointment_id=appointment_id)
@@ -285,9 +312,10 @@ def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: dateti
                          "cancellation_reason=?, updated_at=? WHERE appointment_id=?",
                          (_iso(now), IN_PROGRESS_BLOCK, _iso(now), appointment_id))
             return _fail(IN_PROGRESS_BLOCK, "the truck is already unloading", appointment_id=appointment_id)
-        f = sc.check_feasibility(conn, a["shipment_id"], a["slot_id"], now, ignore_appointment_id=appointment_id,
-                                 check_arrival=False)
+        f = sc.check_feasibility(conn, a["shipment_id"], target, now, ignore_appointment_id=appointment_id, check_arrival=False)
         if not f.ok:
+            if alt:   # a tentative time that stopped working: refuse, change nothing
+                return _fail(f.reason, f"that tentative time no longer works: {f.detail}", appointment_id=appointment_id)
             conn.execute("UPDATE appointments SET appointment_status='REJECTED', is_current=0, cancelled_at=?, "
                          "cancellation_reason=?, updated_at=? WHERE appointment_id=?",
                          (_iso(now), f.reason, _iso(now), appointment_id))
@@ -300,9 +328,9 @@ def warehouse_confirm(conn: sqlite3.Connection, appointment_id: str, now: dateti
                 conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0, cancelled_at=?, "
                              "cancellation_reason='RESCHEDULED', updated_at=? WHERE appointment_id=? "
                              "AND appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED')", (_iso(now), _iso(now), old))
-            conn.execute("UPDATE appointments SET appointment_status='CONFIRMED', is_current=1, confirmed_at=?, "
+            conn.execute("UPDATE appointments SET slot_id=?, appointment_status='CONFIRMED', is_current=1, confirmed_at=?, "
                          "warehouse_confirmation_ref=?, updated_at=? WHERE appointment_id=?",
-                         (_iso(now), ref, _iso(now), appointment_id))
+                         (target, _iso(now), ref, _iso(now), appointment_id))   # the slot moves in the SAME statement that confirms: nothing is ever half changed
         except sqlite3.IntegrityError as e:
             raise _unique_violation(e, appointment_id=appointment_id)
         return Result(True, "CONFIRMED", appointment_id=appointment_id, slot_ids=f.slot_ids)
@@ -346,7 +374,7 @@ def expire_pending(conn: sqlite3.Connection, now: datetime, include_seeded: bool
         rows = conn.execute("SELECT appointment_id, shipment_id, booked_at FROM appointments WHERE appointment_status='PENDING_CONFIRMATION' AND booked_at IS NOT NULL "
                             + ("" if include_seeded else "AND appointment_id IN (SELECT appointment_id FROM slot_holds WHERE appointment_id IS NOT NULL)")).fetchall()
         for r in rows:
-            if sc._dt(r["booked_at"]) + PENDING_TTL <= now:
+            if sc._dt(r["booked_at"]) + pending_ttl() <= now:
                 conn.execute("UPDATE appointments SET appointment_status='CANCELLED', is_current=0, cancelled_at=?, "
                              "cancellation_reason='PENDING_EXPIRED', updated_at=? WHERE appointment_id=?",
                              (_iso(now), _iso(now), r["appointment_id"]))

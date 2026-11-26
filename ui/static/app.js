@@ -124,7 +124,7 @@ function showChat() {
     strip.textContent = ""; strip.className = ""; if (tick) { clearInterval(tick); tick = null; }
     if (!hold) return;
     strip.className = "strip s-" + hold.state;
-    var label = { HELD: "Held for you (not a booking yet)", REQUESTED: "Sent to warehouse, waiting. Not confirmed yet", CONFIRMED: "Confirmed by warehouse", CHANGED: "This option changed" }[hold.state];
+    var label = { HELD: "Held for you (not a booking yet)", REQUESTED: "Sent to warehouse, waiting. Not confirmed yet", CONFIRMED: "Confirmed", CHANGED: "This option changed" }[hold.state];
     var timer = h("span", { class: "mono" }), timed = hold.seconds_left !== null && hold.seconds_left !== undefined && (hold.state === "HELD" || hold.state === "REQUESTED");
     strip.append(h("div", { class: "row between" }, h("strong", {}, label), timed ? timer : null));
     if (hold.dock) strip.append(h("div", { class: "small" }, "Dock " + hold.dock + ", " + hold.start + " to " + hold.end + " IST"));
@@ -201,7 +201,7 @@ function showWarehouse() {
         var act = canAct ? h("div", { class: "row" },
           h("button", { class: "btn ok sm", onclick: function () { act1(q, "confirm"); } }, "Confirm"),
           h("button", { class: "btn sm", onclick: function () { act1(q, "reject"); } }, "Reject")) : h("span", { class: "muted small" }, "Read-only");
-        tb.append(h("tr", {}, h("td", { class: "mono" }, q.shipment_id), h("td", { class: "mono" }, q.slot),
+        tb.append(h("tr", {}, h("td", { class: "mono" }, q.shipment_id), h("td", { class: "mono" }, q.slot, (q.tentative_times && q.tentative_times.length > 1) ? h("div", { class: "muted small" }, "Times offered: " + q.tentative_times.join("  ")) : null),
           h("td", {}, h("span", { class: "badge b-" + q.priority }, q.priority)),
           h("td", {}, h("div", { class: "row", style: "flex-wrap:wrap" }, q.perishable ? h("span", { class: "tag" }, "Perishable") : null, q.replaces_existing ? h("span", { class: "tag" }, "Replaces existing booking") : null, q.system_proposal ? h("span", { class: "tag", title: "Proposed by the system for your approval; the confirmed booking is unchanged until you approve" }, "System proposal") : null)),
           h("td", { class: "mono" }, hhmm(q.requested_at)),

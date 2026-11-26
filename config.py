@@ -36,6 +36,8 @@ def check_startup() -> None:
     pending request has lapsed, so the demo would silently do the wrong thing. Raises RuntimeError with the fix in the message."""
     if env() not in DEV_ENVS and env() != "prod":
         raise RuntimeError(f"SETUHAUL_ENV={os.environ.get('SETUHAUL_ENV')!r} is not recognised: use 'prod' for the deployed demo, or leave it empty / dev / test for development.")
+    _ownership_map()          # a malformed ownership entry or timeout stops the start, not the first booking
+    pending_ttl_minutes()
     if env() != "prod":
         return
     from datetime import datetime
@@ -48,3 +50,40 @@ def check_startup() -> None:
             raise ValueError("no timezone")
     except ValueError:
         raise RuntimeError(f"SETUHAUL_DEMO_START={start!r} is not an ISO time with a timezone, for example 2026-08-04T10:15:00+05:30") from None
+
+
+# ---- facility ownership (class guidance item 5) -----------------------------------------------------------------------------------------------
+OWNERSHIP = ("OWN", "THIRD_PARTY")
+
+
+def _ownership_map() -> dict[str, str]:
+    """SETUHAUL_FACILITY_OWNERSHIP="FAC-JAI-01=OWN,FAC-GGN-01=THIRD_PARTY". A facility not listed is THIRD_PARTY (the safe default: a confirmation request)."""
+    out: dict[str, str] = {}
+    for part in os.environ.get("SETUHAUL_FACILITY_OWNERSHIP", "").split(","):
+        if not part.strip():
+            continue
+        fid, _, kind = part.partition("=")
+        fid, kind = fid.strip(), kind.strip().upper()
+        if not fid or kind not in OWNERSHIP:
+            raise RuntimeError(f"SETUHAUL_FACILITY_OWNERSHIP entry {part.strip()!r} is not FACILITY=OWN or FACILITY=THIRD_PARTY")
+        out[fid] = kind
+    return out
+
+
+def facility_ownership(facility_id: str) -> str:
+    """OWN: a driver's confirmed choice books directly, no confirmation from the warehouse. THIRD_PARTY: a confirmation request with 2 to 3 tentative times and a timeout."""
+    return _ownership_map().get(facility_id, "THIRD_PARTY")
+
+
+def pending_ttl_minutes() -> int:
+    """How long a THIRD_PARTY request may wait for the facility's answer (SETUHAUL_PENDING_TTL_MIN, default 30)."""
+    raw = os.environ.get("SETUHAUL_PENDING_TTL_MIN", "").strip()
+    if not raw:
+        return 30
+    try:
+        v = int(raw)
+    except ValueError:
+        raise RuntimeError(f"SETUHAUL_PENDING_TTL_MIN={raw!r} is not a whole number of minutes") from None
+    if not 1 <= v <= 1440:
+        raise RuntimeError("SETUHAUL_PENDING_TTL_MIN must be between 1 and 1440")
+    return v

@@ -296,6 +296,17 @@ def warehouse_reject(body: RejectIn, appointment_id: str = Path(pattern=ID_RE), 
 
 
 # ---- operations ------------------------------------------------------------------------------------------------------------------
+class EmailReplyIn(BaseModel):
+    model_config = {"extra": "forbid"}                       # a typo like {"choise": 2} is a 422, never a silent decline
+    choice: int | None = Field(ge=1, le=3)                   # REQUIRED: 1 to 3 = the tentative time accepted; an explicit null = declined
+
+
+@app.post("/warehouse/requests/{appointment_id}/reply")
+def warehouse_email_reply(body: EmailReplyIn, appointment_id: str = Path(pattern=ID_RE), _: auth.Principal = Depends(require("warehouse"))):
+    """The (dummy) email reply of a THIRD_PARTY facility: accept tentative time 1 to 3, or decline with null. Not event-driven: someone posts it."""
+    return _conn_call(console.email_reply, appointment_id, body.choice, clock.now())
+
+
 class ResolveIn(BaseModel):
     note: str = Field(min_length=1, max_length=300)
 

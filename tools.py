@@ -422,6 +422,26 @@ def hold_option(ctx: ToolContext, a: HoldArgs) -> dict:
     return out
 
 
+def _tentative_times(ctx: ToolContext, shipment_id: str, chosen_slot: str | None) -> list[dict]:
+    """The times a THIRD_PARTY facility is asked to choose from: the driver's choice first, then up to two more feasible slots (never held, only proposed)."""
+    out = []
+    def view(i, slot_id):
+        v = _slot_view(ctx.conn, slot_id)
+        out.append({"n": i, "slot_id": slot_id, "dock": v.get("dock"), "start": v.get("start"), "end": v.get("end")})
+    if chosen_slot:
+        view(1, chosen_slot)
+    try:
+        more = sc.list_options(ctx.conn, shipment_id, ctx.now, latest_finish=_latest_finish(ctx, shipment_id), limit=4, exclude_slots=frozenset({chosen_slot} if chosen_slot else ()))
+        for o in more.options:
+            if len(out) >= 3:
+                break
+            if o.slot_ids and o.slot_ids[0] != chosen_slot:
+                view(len(out) + 1, o.slot_ids[0])
+    except Exception as e:  # noqa: BLE001 - alternatives are a courtesy: never fail the driver's request because of them
+        log.error("tentative times: %s", type(e).__name__)
+    return out
+
+
 def confirm_option(ctx: ToolContext, a: ShipmentArgs) -> dict:
     _own(ctx, a.shipment_id)
     h = _latest_hold(ctx, a.shipment_id)
@@ -435,15 +455,24 @@ def confirm_option(ctx: ToolContext, a: ShipmentArgs) -> dict:
                         "confirm'), and only call confirm_option after they do.")
     r = cap.confirm_hold(ctx.conn, ctx.driver_id, h["hold_id"], ctx.now, latest_finish=_latest_finish(ctx, a.shipment_id))
     out = _result(r, ctx.conn)
-    if r.ok:
+    if r.ok and r.status == "CONFIRMED":
+        # OWN facility (class guidance item 5): the choice is booked directly, no confirmation request and no email to wait for
+        with _tx(ctx.conn):
+            sh = ctx.conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (a.shipment_id,)).fetchone()
+            _upsert_exception(ctx, sh, status="RESOLVED")
+            chat_store.set_thread(ctx.conn, ctx.thread_id, status="RESOLVED")
+        out["next"] = "Booked directly: this is our own facility, so no warehouse confirmation is needed. Tell the driver it is booked, with the dock and time."
+    elif r.ok:
         with _tx(ctx.conn):   # idempotent: also repairs a missing request if an earlier attempt crashed after the commit
             sh = ctx.conn.execute("SELECT * FROM shipments WHERE shipment_id=?", (a.shipment_id,)).fetchone()
             if not ctx.conn.execute("SELECT 1 FROM operational_messages WHERE appointment_id=? AND channel='EMAIL'",
                                     (r.appointment_id,)).fetchone():
                 c = _contact(ctx.conn, sh["destination_facility_id"])
+                tentative = _tentative_times(ctx, a.shipment_id, r.slot_ids[0] if r.slot_ids else None)
                 _queue_message(ctx, a.shipment_id, r.appointment_id, "EMAIL", c["email"] if c else FALLBACK_OPS,
-                               f"Slot request {r.appointment_id} awaiting your confirmation",
-                               f"Driver requested a new slot for shipment {a.shipment_id}. Please confirm or reject appointment {r.appointment_id}.")
+                               f"Slot request {r.appointment_id} awaiting your confirmation ({len(tentative)} tentative times)",
+                               json.dumps({"appointment_id": r.appointment_id, "shipment_id": a.shipment_id, "tentative_times": tentative,
+                                           "ask": "Please reply with the number of the time you accept, or reject. No reply within the timeout and the request lapses."}, sort_keys=True))
             _upsert_exception(ctx, sh, status="WAITING_CONFIRMATION")
             chat_store.set_thread(ctx.conn, ctx.thread_id, status="WAITING_FOR_WAREHOUSE")
         out["next"] = "The request is sent to the warehouse. It is NOT confirmed until the warehouse confirms."
