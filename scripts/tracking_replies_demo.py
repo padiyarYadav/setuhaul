@@ -29,14 +29,21 @@ def main() -> int:
     conn = db.connect(tmp)
     fleet.store(conn, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW, "SIMULATED")
     out = []
-    r1 = service.handle_chat(conn, FakeLLM([AssistantTurn(tool_calls=(tc("declare_eta", shipment_id="SHP1012", delay_minutes=0),)), AssistantTurn(text="Thanks, noted.")]),
+    r1 = service.handle_chat(conn, FakeLLM([AssistantTurn(tool_calls=(tc("declare_eta", shipment_id="SHP1012", stated_eta="11:10"),)), AssistantTurn(text="You are currently expected to arrive at 11:10.")]),
                              "DRV012", "I am arriving on time, no changes needed", NOW, "demo-1")
-    out.append(("1. 'I am arriving on time' (the model forgot to mention the tracking)", r1["reply"]))
+    out.append(("1. 'I am arriving on time' (model ON: it answers from the ETA on file and drops the tracking)", r1["reply"]))
     r2 = service.handle_chat(conn, FakeLLM([AssistantTurn(tool_calls=(tc("declare_eta", shipment_id="SHP1012", delay_minutes=0, latest_finish="11:00"),)),
                                             AssistantTurn(tool_calls=(tc("list_options", shipment_id="SHP1012"),)), AssistantTurn(text="Let me check.")]),
                              "DRV012", "Can I get a slot, I must finish by 11?", NOW + timedelta(minutes=1), "demo-2")
     out.append(("2. A delay when no slot can be offered", r2["reply"]))
     out.append(("3. 'What is my status?'", "\n".join(status.shipment_status(conn, "DRV012", "SHP1012", NOW + timedelta(minutes=2), "T"))))
+    from llm import UnavailableLLM
+    tmp2 = Path(tempfile.mkdtemp()) / "demo2.db"          # a fresh copy: case 2 already moved the ETA on file of the first one
+    db.ensure_db(tmp2)
+    conn2 = db.connect(tmp2)
+    fleet.store(conn2, "DRV012", 26.9124 + 130 / 111.0, 75.7873, NOW, "SIMULATED")
+    r4 = service.handle_chat(conn2, UnavailableLLM(), "DRV012", "I am arriving on time, no changes needed", NOW + timedelta(minutes=3), "demo-4")
+    out.append(("4. 'I am arriving on time' with the model OFF (code path: degraded.handle -> tools.focus_tracking_note)", r4["reply"]))
     text = "\n\n".join(f"### {t}\n\n```\n{r}\n```" for t, r in out)
     print(text)
     if "--write" in sys.argv:
