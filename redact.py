@@ -10,15 +10,16 @@ import unicodedata
 
 _GUARD = r"(?<![\w:.\-])"
 _PATTERNS = (
-    ("EMAIL", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
+    ("EMAIL", re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,}")),   # bounded: no quadratic blow-up on a hostile long token
     ("UPI", re.compile(r"\b[\w.\-]{2,}@[a-z]{2,}\b")),                       # after EMAIL: ramu@okhdfc
     ("PHONE", re.compile(
         _GUARD + r"(?:(?:\+?91[\s\-]?)?\(?[6-9]\d{4}\)?[\s\-]?\d{5}"            # mobile: 10 digits, optional +91 / 91
         r"|(?:\+91[\s\-]?|0)\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4})(?!\d)")),  # landline: needs +91 or a leading 0
+    ("PHONE", re.compile(_GUARD + r"0[6-9]\d{4}[\s\-]?\d{5}(?!\d)")),                   # 0 + mobile with a space: 098765 43210 (found by the PII miss eval)
     ("PHONE", re.compile(_GUARD + r"1800[\s\-]?\d{3}[\s\-]?\d{3,4}(?!\d)")),
     ("AADHAAR", re.compile(r"(?<![\w:.\-])[2-9]\d{3}[ \-]\d{4}[ \-]\d{4}(?!\d)")),
     ("LICENCE", re.compile(r"\b[A-Z]{2}[ \-]?\d{2}[ \-]?(?:19|20)\d{2}\d{7}\b")),
-    ("VEHICLE_REG", re.compile(r"\b[A-Z]{2}[ \-]?\d{1,2}[ \-]?[A-Z]{1,3}[ \-]?\d{4}\b")),
+    ("VEHICLE_REG", re.compile(r"\b[A-Z]{2}[ \-]?\d{1,2}[A-Z]?[ \-]?[A-Z]{1,3}[ \-]?\d{4}\b")),   # RTO codes like 1C (DL-1C-AB-1234) found by the PII miss eval
 )
 
 

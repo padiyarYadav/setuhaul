@@ -1,6 +1,6 @@
 # Class guidance, Nov 24 (nine items) and how we map them
 
-Status of every item: NOT STARTED until the plan at the end of this file is approved by Yadi. Order of work is the order below, one commit each.
+STATUS: items 1, 2, 3, 4, 5, 6 (three edge cases), 7 and 9 are DONE and merged (PRs #16 to #21; evidence in evidence/); item 8 (GPS) is SKIPPED on purpose. The original plan follows.
 Out of scope by instruction: WhatsApp, multi-language. Never read or print `.env` or credentials.
 
 | # | Guidance | Our mapping (assumptions in brackets) | Needs |

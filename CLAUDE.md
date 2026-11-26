@@ -119,7 +119,7 @@ on its own: add lines like `[ ] screenshot: LangSmith trace of failure -> eviden
 list the screenshots still pending so Yadi can capture them (Win+Shift+S or Cmd+Shift+4). Playwright for local UI screenshots only after asking (cost/setup).
 Keep evidence/INDEX.md: one row per case with status (written / screenshot done / on slide). Commit evidence with the feature PR.
 
-## Class guidance, Nov 24 (details and mapping in docs/class-guidance-nov24.md; NOT STARTED until Yadi approves the plan there)
+## Class guidance, Nov 24 (details and mapping in docs/class-guidance-nov24.md; items 1-7 and 9 DONE, item 8 GPS skipped)
 1 Auth gate: reject a driver with no IN_PROGRESS shipment; one conversation per trip keyed (session_id, trip_id). 2 Structured next_best_action before any tool call (ACKNOWLEDGE_ON_TIME,
 ASK_CLARIFY, OFFER_SLOTS, ESCALATE, ANSWER_STATUS); scheduling tools only for OFFER_SLOTS; claim-vs-action check (never "done" unless a tool succeeded). 3 Metric unnecessary_scheduling_rate scored by an
 LLM judge, 5 test conversations incl. "I'm arriving on time", results in evidence/evals/. 4 Escalation ladder: max 2 clarifying follow-ups then escalate; option timeout config (10 min normal, 5 spike),
@@ -132,6 +132,7 @@ PII masked with regex + Presidio + an eval for misses. No WhatsApp, no multi-lan
 ## Docs index (read on demand, do not load all)
 - docs/backend-spec.md: DB source, states, feasibility rules, hold/confirm transactions, ETA rule, priority policy, tools, hand-off record, tests. READ before touching db, scheduler or capacity code.
 - docs/observability-evals-guardrails.md: LangSmith, failure taxonomy, evaluators, guardrails, the failure story. READ before adding tracing, evals or guardrails.
+- docs/security-and-data-handling.md: SQL pre-written only, secrets (env now, SSM plan), PII (regex, the miss eval, the names gap). READ before security or PII work.
 - docs/class-guidance-nov24.md: the nine items from the Nov 24 class, our mapping, assumptions, open decisions. READ before starting any of them.
 - docs/presentation-and-boundaries.md: 10-minute outline, agent/human boundaries, scheduling tool, deployment talk-track. READ before slides, readout or scope questions.
 Rule: if a doc and this file disagree, ask Yadi. Update the doc when a decision changes.

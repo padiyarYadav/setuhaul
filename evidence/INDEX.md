@@ -53,3 +53,4 @@ Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see th
 | audit | audit/findings.md (item 6 section), evidence/01-data-audit/14-bad-data-class-guidance.txt | the real bad-data findings before any fix | written |
 
 | edge cases | evidence/ownership/01-before-after.md, evidence/ladder/01-ladder-run.md, evidence/solver/01-score-vs-fcfs.md | facility ownership (`scripts/ownership_demo.py`), escalation ladder (`scripts/ladder_demo.py`), priority score vs first come first served (`scripts/solver_demo.py`) | written; screenshots of the terminals pending |
+| pii | evidence/pii/01-eval-misses.md (`python scripts/pii_eval.py`) | recall per PII class, every miss verbatim, the Indian names gap | written; screenshot pending |
