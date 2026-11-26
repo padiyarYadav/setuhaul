@@ -1,0 +1,50 @@
+# One small server: the app (FastAPI + one SQLite file on a persistent volume) behind Caddy for HTTPS.
+# Secrets come ONLY from the environment (deploy/.env on the server, never in the repo or the image); a missing required value stops `docker compose up` with a clear message.
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+name: setuhaul
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: setuhaul:demo
+    restart: unless-stopped
+    environment:
+      SETUHAUL_ENV: prod                                   # refuses to start without a valid SETUHAUL_DEMO_START
+      SETUHAUL_DEMO_START: ${SETUHAUL_DEMO_START:-2026-08-04T10:05:00+05:30}
+      SETUHAUL_RECONCILE: "off"                            # the bad-data sweep is the ops screen button, a visible step on stage
+      DB_PATH: /data/setuhaul_work.db
+      FORWARDED_ALLOW_IPS: "*"                             # SAFE ONLY WHILE: this service publishes NO port (only Caddy can reach it) and the Caddyfile never sets trusted_proxies (Caddy then REPLACES any client-supplied X-Forwarded-For with the real peer). Break either and login lockouts can be bypassed.
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET in deploy/.env (16+ random characters)}
+      WAREHOUSE_SECRET: ${WAREHOUSE_SECRET:?set WAREHOUSE_SECRET in deploy/.env (16+ characters, different from the others)}
+      OPS_SECRET: ${OPS_SECRET:?set OPS_SECRET in deploy/.env (16+ characters, different from the others)}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_NBA_MODEL: ${OPENROUTER_NBA_MODEL:-}
+      LLM_MAX_TOTAL_TOKENS: ${LLM_MAX_TOTAL_TOKENS:-200000}  # a hard cap on model spend for the whole run
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-setuhaul}
+    volumes:
+      - setuhaul-data:/data                                # the database survives restarts and redeploys
+    expose:
+      - "8000"                                             # internal only: nothing is published to the internet except Caddy
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      SETUHAUL_DOMAIN: ${SETUHAUL_DOMAIN:?set SETUHAUL_DOMAIN in deploy/.env (a name that points at this server)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  setuhaul-data:
+  caddy-data:
+  caddy-config:
