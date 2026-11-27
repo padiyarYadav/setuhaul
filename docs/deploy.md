@@ -29,7 +29,10 @@ crontab -e
 ### Default admin and the Data screen (CMS)
 `ADMIN_PASSWORD` in `deploy/.env` is the default admin login, always available (the app refuses to start in prod without it). Sign in on the Staff tab as `admin` (or `ADMIN_USERNAME`): the admin sees every screen plus **Data**: all 20 tables and 4 views with row counts, status breakdowns, search and paging, and edits for a short list of contact fields only (driver name/phone/city, carrier contact, facility contacts). Appointments, slots, holds, shipments, ETAs, check-ins, rules and docks are read-only there: they change only through the booking code, so a click can never create a double booking. Every edit is compare-and-swap (409 if the row changed) and appended to `admin_audit.jsonl` next to the database (phones and emails masked). Not covered: deleting or adding rows, CSV export (phase two).
 
-### Staff logins (warehouse, ops, admin)
+### Staff logins (warehouse, ops, admin): from the Data screen
+Sign in as the default admin, open **Data**, and use the **Staff logins** panel: add a user (username, role, an initial password of 12+ characters), reset a password, disable or enable. Nothing to edit on the server. Users live in the `staff_users` table (migration `sql/004_staff_users.sql`, applied automatically at start; only salted hashes are stored); `scripts/reset_demo.py` keeps them across a demo reset. `ADMIN_PASSWORD` stays the permanent break-glass admin and is not in the table. Disabling stops new logins; a session already open lasts up to 8 hours. Every create, reset and disable is in `admin_audit.jsonl`.
+
+### Staff logins from the server instead (optional fallback)
 The Staff tab takes a username and password. `admin` can use every screen and action; `ops` handles hand-offs, fleet and sweeps (read-only on warehouse); `warehouse` confirms and rejects. Make one entry per person ON THE SERVER (the password is typed, not echoed, and only a salted hash is printed), then paste the entries, comma-separated, as `STAFF_ACCOUNTS=` in `deploy/.env` and run `./server_update.sh`:
 ```
 cd ~/setuhaul/deploy

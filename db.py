@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_DB_PATH = "data/setuhaul_work.db"
 BUSY_TIMEOUT_MS = 5000
-MIGRATIONS = [ROOT / "sql" / "001_slot_holds.sql", ROOT / "sql" / "002_session_id.sql", ROOT / "sql" / "003_driver_positions.sql"]
+MIGRATIONS = [ROOT / "sql" / "001_slot_holds.sql", ROOT / "sql" / "002_session_id.sql", ROOT / "sql" / "003_driver_positions.sql", ROOT / "sql" / "004_staff_users.sql"]
 
 load_dotenv(ROOT / ".env")  # once at import; real environment variables win over .env
 
