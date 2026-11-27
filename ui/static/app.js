@@ -336,8 +336,31 @@ function showData(selected) {
       r.body.entries.slice(0, 10).forEach(function (e) { audit.append(h("div", { class: "mono small" }, e.at.slice(0, 19).replace("T", " ") + " · " + e.who + " · " + e.table + "." + e.column + " " + e.key + ": " + e.old + " → " + e.new)); });
     });
   }
-  mount(h("div", {}, topbar("Role: Admin · Data", null), h("main", { class: "wide col" }, opsTabs("data"), h("div", { class: "split" }, h("section", { class: "col" }, side, charts), h("section", { class: "col" }, main, audit)), footer())));
-  loadOverview(); loadTable(); loadAudit();
+  var staffBox = h("div", { class: "card col" });
+  function loadStaff() {
+    api("GET", "/admin/staff").then(function (r) {
+      if (r.status !== 200) return;
+      staffBox.textContent = ""; staffBox.append(h("h3", {}, "Staff logins"), h("p", { class: "muted small" }, "Default admin: " + r.body.default_admin + " (from the server environment, always works, not listed here). Passwords are stored only as hashes."));
+      r.body.users.forEach(function (u) {
+        var pw = h("input", { type: "password", placeholder: "New password (12+)", "aria-label": "New password for " + u.username, autocomplete: "new-password" });
+        function patch(body, ok) { api("PATCH", "/admin/staff/" + encodeURIComponent(u.username), body).then(function (x) { if (x.status === 200) { toast(ok); loadStaff(); loadAudit(); } else toast(x.body.detail || "Not allowed."); }); }
+        staffBox.append(h("div", { class: "row between wrap" }, h("span", { class: "mono small" }, u.username + " · " + u.role + (u.active ? "" : " · DISABLED") + (u.last_login_at ? " · last login " + u.last_login_at.slice(0, 16).replace("T", " ") : " · never logged in")),
+          h("div", { class: "row" }, pw, h("button", { class: "btn ghost sm", onclick: function () { if (pw.value.length < 12) { toast("Type a new password of 12+ characters first."); return; } patch({ password: pw.value }, "Password reset."); } }, "Reset password"),
+            h("button", { class: "btn ghost sm", onclick: function () { patch({ active: !u.active }, u.active ? "Disabled. Their current session ends within 8 hours." : "Enabled."); } }, u.active ? "Disable" : "Enable"))));
+      });
+      if (!r.body.users.length) staffBox.append(h("p", { class: "muted small" }, "No staff logins yet."));
+      var un = h("input", { placeholder: "Username", "aria-label": "New username", maxlength: 40, autocomplete: "off" });
+      var role = h("select", { "aria-label": "Role" }, ["warehouse", "ops", "admin"].map(function (x) { return h("option", { value: x }, x); }));
+      var pass = h("input", { type: "password", placeholder: "Password (12+)", "aria-label": "Initial password", autocomplete: "new-password" });
+      staffBox.append(h("div", { class: "row wrap" }, un, role, pass, h("button", { class: "btn primary sm", onclick: function () {
+        api("POST", "/admin/staff", { username: un.value, role: role.value, password: pass.value }).then(function (x) {
+          if (x.status === 200) { toast("Created " + un.value + ". Tell them the password in person."); loadStaff(); loadAudit(); } else toast(x.body.detail || "Could not create.");
+        });
+      } }, "Add user")));
+    });
+  }
+  mount(h("div", {}, topbar("Role: Admin · Data", null), h("main", { class: "wide col" }, opsTabs("data"), h("div", { class: "split" }, h("section", { class: "col" }, side, charts), h("section", { class: "col" }, staffBox, main, audit)), footer())));
+  loadOverview(); loadTable(); loadAudit(); loadStaff();
 }
 
 // ---------------------------------------------------------------- ops hand-offs

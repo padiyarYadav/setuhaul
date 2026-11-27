@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -134,3 +135,73 @@ def recent_audit(n: int = 30) -> list[dict]:
         except ValueError:
             continue
     return out[::-1]
+
+
+# ---- staff users (created on the Data screen; replaces editing STAFF_ACCOUNTS by hand) ---------------------------------------------------------------
+# The password hash never leaves the database: the generic table browser does not list staff_users, and these functions never select the hash except at login.
+_USER = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+MIN_PASSWORD = 12
+
+
+def staff_list(conn) -> list[dict]:
+    rows = conn.execute("SELECT username, role, active, created_by, created_at, last_login_at FROM staff_users ORDER BY username").fetchall()
+    return [dict(r) for r in rows]
+
+
+def staff_create(conn, username: str, role: str, password: str, who: str, reserved: str) -> None:
+    import auth
+    if not _USER.fullmatch(username) or role not in auth.ROLES:
+        raise EditRefused(422, "username: letters, digits, - and _ (up to 40); role: warehouse, ops or admin")
+    if len(password) < MIN_PASSWORD:
+        raise EditRefused(422, f"password must be at least {MIN_PASSWORD} characters")
+    if username == reserved:
+        raise EditRefused(409, "that username is the default admin; choose another")
+    salt, digest = auth.hash_password(password)
+    try:
+        conn.execute("INSERT INTO staff_users (username, role, password_salt, password_hash, active, created_by, created_at) VALUES (?,?,?,?,1,?,?)",
+                     (username, role, salt, digest, who, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        conn.commit()
+    except Exception as e:                      # sqlite3.IntegrityError: the username exists
+        if "UNIQUE" in str(e) or "PRIMARY" in str(e):
+            raise EditRefused(409, "that username already exists") from None
+        raise
+    _audit({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "who": who, "table": "staff_users", "key": username, "column": "created", "old": "", "new": role})
+
+
+def staff_update(conn, username: str, who: str, active: bool | None, password: str | None) -> None:
+    import auth
+    if not _USER.fullmatch(username):
+        raise EditRefused(404, "no such user")
+    if active is None and password is None:
+        raise EditRefused(422, "nothing to change")
+    if active is False and username == who:
+        raise EditRefused(409, "you cannot disable your own account")
+    if password is not None and len(password) < MIN_PASSWORD:
+        raise EditRefused(422, f"password must be at least {MIN_PASSWORD} characters")
+    if conn.execute("SELECT 1 FROM staff_users WHERE username=?", (username,)).fetchone() is None:
+        raise EditRefused(404, "no such user")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if active is not None:
+        conn.execute("UPDATE staff_users SET active=? WHERE username=?", (1 if active else 0, username))
+        _audit({"at": now, "who": who, "table": "staff_users", "key": username, "column": "active", "old": "", "new": "1" if active else "0"})
+    if password is not None:
+        salt, digest = auth.hash_password(password)
+        conn.execute("UPDATE staff_users SET password_salt=?, password_hash=? WHERE username=?", (salt, digest, username))
+        _audit({"at": now, "who": who, "table": "staff_users", "key": username, "column": "password", "old": "", "new": "reset"})
+    conn.commit()
+
+
+def staff_accounts(conn) -> dict:
+    """{username: (role, salt, hash)} for ACTIVE users, in the shape auth.check_staff takes."""
+    rows = conn.execute("SELECT username, role, password_salt, password_hash FROM staff_users WHERE active=1").fetchall()
+    return {r["username"]: (r["role"], r["password_salt"], r["password_hash"]) for r in rows}
+
+
+def staff_disabled(conn) -> set:
+    """Usernames of DISABLED table users: they must not fall through to a same-named STAFF_ACCOUNTS entry."""
+    return {r[0] for r in conn.execute("SELECT username FROM staff_users WHERE active=0").fetchall()}
+
+
+def staff_seen(conn, username: str) -> None:
+    conn.execute("UPDATE staff_users SET last_login_at=? WHERE username=?", (datetime.now(timezone.utc).isoformat(timespec="seconds"), username))
+    conn.commit()

@@ -269,14 +269,27 @@ def staff_login(body: StaffLoginIn, request: Request):
     ip, user = _client_key(request), f"user:{body.username}"
     if operator_failures.locked(ip) or staff_user_failures.locked(user):
         raise HTTPException(status_code=429, detail="too many attempts, try again later")
+    conn = db.connect()
+    try:
+        table_accounts = cms.staff_accounts(conn)   # users made on the Data screen (active only)
+        disabled = cms.staff_disabled(conn)
+    finally:
+        conn.close()
     admin_ok = auth.check_bootstrap_admin(body.username, body.password, (os.environ.get("ADMIN_USERNAME") or "admin"), os.environ.get("ADMIN_PASSWORD", ""))
-    role = "admin" if admin_ok else auth.check_staff(auth.parse_accounts(os.environ.get("STAFF_ACCOUNTS", "")), body.username, body.password)
+    # order: default admin (environment), then the staff table, then the optional STAFF_ACCOUNTS entries; a disabled table user never falls through to a same-named env entry
+    role = "admin" if admin_ok else auth.check_staff({**{u: v for u, v in auth.parse_accounts(os.environ.get("STAFF_ACCOUNTS", "")).items() if u not in disabled}, **table_accounts}, body.username, body.password)
     if not role:
         operator_failures.fail(ip)
         staff_user_failures.fail(user)
         raise HTTPException(status_code=401, detail="invalid credentials")
     operator_failures.succeed(ip)
     staff_user_failures.succeed(user)
+    if body.username in table_accounts:
+        conn = db.connect()
+        try:
+            cms.staff_seen(conn, body.username)
+        finally:
+            conn.close()
     return {"token": auth.issue_role_token(role, body.username, secret, int(time.time())), "expires_in": 8 * 3600, "role": role, "username": body.username}
 
 
@@ -448,6 +461,47 @@ def admin_edit(body: CellEditIn, table: str = Path(pattern=r"^[a-z_]{1,40}$"), k
         return JSONResponse(status_code=e.status, content={"ok": False, "detail": e.detail, "current": e.current})
     finally:
         conn.close()
+
+
+class StaffCreateIn(BaseModel):
+    username: str = Field(min_length=1, max_length=40)
+    role: str = Field(min_length=1, max_length=12)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class StaffUpdateIn(BaseModel):
+    active: bool | None = None
+    password: str | None = Field(default=None, max_length=200)
+
+
+def _staff_call(fn, *args):
+    conn = db.connect()
+    try:
+        fn(conn, *args)
+        return {"ok": True}
+    except cms.EditRefused as e:
+        return JSONResponse(status_code=e.status, content={"ok": False, "detail": e.detail})
+    finally:
+        conn.close()
+
+
+@app.get("/admin/staff")
+def admin_staff(_: auth.Principal = Depends(require("admin"))):
+    conn = db.connect()
+    try:
+        return {"users": cms.staff_list(conn), "default_admin": os.environ.get("ADMIN_USERNAME") or "admin"}
+    finally:
+        conn.close()
+
+
+@app.post("/admin/staff")
+def admin_staff_create(body: StaffCreateIn, p: auth.Principal = Depends(require("admin"))):
+    return _staff_call(cms.staff_create, body.username, body.role, body.password, p.subject, os.environ.get("ADMIN_USERNAME") or "admin")
+
+
+@app.patch("/admin/staff/{username}")
+def admin_staff_update(body: StaffUpdateIn, username: str = Path(pattern=ID_RE), p: auth.Principal = Depends(require("admin"))):
+    return _staff_call(cms.staff_update, username, p.subject, body.active, body.password)
 
 
 @app.get("/admin/audit")
