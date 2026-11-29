@@ -41,7 +41,7 @@ def main() -> int:
             f"## What happened\n{out}\n\n## Why it matters\nDecision 3 (revised ETA rule and confidence): a declared ETA is a claim; a position cross-checks it. The position never moves an ETA earlier and never chooses a slot.\n\n"
             "## Guardrail\n`eta.apply_position`: mismatch above 20 min gives LOW confidence, a flag for ops, and the ETA corrected to the position-based arrival. Tested in `tests/test_fleet.py`.\n\n"
             "## Slide use\nOne table: the claim vs the position, and the flag that ops sees on the Fleet map.\n\n"
-            "## Screenshot checklist\n- [ ] screenshot: Ops > Fleet map with a red mismatch marker -> evidence/fleet-map/02-fleet-map.png\n- [ ] screenshot: the detail card of one mismatch -> evidence/fleet-map/03-detail.png\n")
+            "## Evidence format\nThe table above is the output of `python scripts/fleet_demo.py` (text only, no image). The same mismatch flag is what Ops > Fleet map shows on the live site.\n")
     return 0
 
 

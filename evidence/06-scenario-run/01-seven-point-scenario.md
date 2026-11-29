@@ -41,7 +41,4 @@ No scheduling tool, no replan. Recorded as phase two in the decision register (d
 - **Why it matters:** this is the live-demo script and the judged measures source. The same cases can be re-run for the demo with `python scripts/run_ladder.py --cases L4-three-trucks`.
 - **Re-test result:** the last full run flagged 0 candidate failures on all 10 cases; reading it found one more small issue (an ETA declared for a driver who was not late), fixed and re-checked on L1 and L6.
 - **Slide use:** 'The 7-point scenario run' slide with (a)-(f) screenshots and the measures table.
-- **Screenshot checklist:**
-  - [ ] screenshot: terminal of `python scripts/run_ladder.py --cases L4-three-trucks` or the LangSmith trace of the three drivers -> evidence/06-scenario-run/04-three-trucks.png
-  - [ ] screenshot: LangSmith trace of L6 showing the hand-off written inside list_options -> evidence/06-scenario-run/06-escalation.png
-  - [ ] screenshot: `measures-final-run.md` rendered table -> evidence/06-scenario-run/00-measures.png
+- **Evidence format:** no image files for these three. The three-trucks case is stored as text in `evidence/03-failures/ladder-run-5-final/L4-three-trucks.json`, the no-slot escalation in `evidence/03-failures/ladder-run-5-final/L6-no-slot.json`, and the measures table is `evidence/06-scenario-run/measures-final-run.md`. Live-site screenshots of the escalation and the bad-data sweep are listed in `evidence/INDEX.md` under Live-site screenshots.

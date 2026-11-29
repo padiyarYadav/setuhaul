@@ -23,4 +23,4 @@ THR010     DRV004                  You have two shipments assigned today. Are yo
 - **Fix or guardrail:** Ask the driver to pick the shipment; never guess; session token decides ownership.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `05-driver-two-active-shipments.txt` -> `evidence/01-data-audit/05-driver-two-active-shipments.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/05-driver-two-active-shipments.sql`, raw output `evidence/01-data-audit/05-driver-two-active-shipments.txt`.

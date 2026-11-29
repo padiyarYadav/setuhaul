@@ -23,4 +23,4 @@ CHK1005     SHP1005                      WAITING_DOCK_UNAVAILABLE  Assigned dock
 - **Fix or guardrail:** Feasibility checks dock_status_events, not only slot_status; re-check at confirm time; escalate affected bookings.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `02-booking-on-blocked-or-down-dock.txt` -> `evidence/01-data-audit/02-booking-on-blocked-or-down-dock.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/02-booking-on-blocked-or-down-dock.sql`, raw output `evidence/01-data-audit/02-booking-on-blocked-or-down-dock.txt`.

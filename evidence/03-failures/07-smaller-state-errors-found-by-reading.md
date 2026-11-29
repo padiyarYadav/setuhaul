@@ -6,5 +6,4 @@
 - **Fix or guardrail:** (a) A finish time alone keeps the existing estimate and just records the deadline. (b) A stated time not in the driver's current message is ignored with no write and no block, so options stay available.
 - **Re-test result:** Run 4 L2 reaches options after the deadline; run 6 L1: `declare_eta` -> `recorded=False`, numbered options shown, 'Nothing is reserved'. Tests: `test_a_finish_time_alone_keeps_the_estimate_and_never_asks_for_the_delay_again`, `test_a_driver_who_is_not_late_cannot_have_an_eta_declared_for_them`.
 - **Slide use:** Backup slide only.
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace: run-6 L1 declare_eta recorded=False then list_options -> evidence/03-failures/07-trace-after.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-6-l1-l6/L1-ask-only.json`.

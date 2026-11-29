@@ -25,6 +25,5 @@ Decision 3 (revised ETA rule and confidence): a declared ETA is a claim; a posit
 ## Slide use
 One table: the claim vs the position, and the flag that ops sees on the Fleet map.
 
-## Screenshot checklist
-- [ ] screenshot: Ops > Fleet map with a red mismatch marker -> evidence/fleet-map/02-fleet-map.png
-- [ ] screenshot: the detail card of one mismatch -> evidence/fleet-map/03-detail.png
+## Evidence format
+The table above is the output of `python scripts/fleet_demo.py` (text only, no image). The same mismatch flag is what Ops > Fleet map shows on the live site.

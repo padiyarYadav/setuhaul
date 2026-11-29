@@ -39,4 +39,4 @@ APT1018         2026-08-04T12:00:00+05:30  2026-08-04T12:35:00+05:30
 - **Fix or guardrail:** None needed; reschedule must set replaced_appointment_id.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `09-terminal-rows-still-current.txt` -> `evidence/01-data-audit/09-terminal-rows-still-current.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/09-terminal-rows-still-current.sql`, raw output `evidence/01-data-audit/09-terminal-rows-still-current.txt`.

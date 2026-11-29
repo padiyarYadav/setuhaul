@@ -14,4 +14,4 @@ APT1014A        SHP1014      PENDING_CONFIRMATION  STANDARD            0   21000
 - **Fix or guardrail:** Add weight rule to feasibility; state the assumption.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `03-dock-type-mismatch.txt` -> `evidence/01-data-audit/03-dock-type-mismatch.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/03-dock-type-mismatch.sql`, raw output `evidence/01-data-audit/03-dock-type-mismatch.txt`.

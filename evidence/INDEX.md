@@ -33,30 +33,41 @@ Status: written / screenshot done / on slide.
 | 06-scenario-run | 03 | The whole loop over the real HTTP routes with the warehouse answering | written | 03-http-loop-with-warehouse.md |
 | 03-failures | 09 | Priority policy with the real model: HIGH truck offered the earliest slot, NORMAL trucks the next ones and told why | written | ladder-run-9-priority/, 06-scenario-run/measures-priority-run-9.md |
 
-Narrative and severity ranking: `audit/findings.md`. Screenshots pending: see the end of `audit/findings.md` (audit), `evidence/02-integrity/*.md` and the checklists in each `evidence/03-failures/*.md` (LangSmith traces: before and after).
+Narrative and severity ranking: `audit/findings.md`. Evidence is kept as text (queries, raw output, stored run transcripts); the only images are under Live-site screenshots at the end of this file.
 
 ## Added on fix/eta-and-gaps-audit (2026-11-21)
 | Area | File | What it shows | Status |
 |---|---|---|---|
 | scenario | evidence/scenario-run/01-scripted-seven-point-run.md (`python scripts/scenario_run.py`) | the seven points of the brief, deterministic, code decisions only; point 7 shown as NOT BUILT | written; screenshot of the terminal pending |
-| integrity | evidence/integrity/01-concurrency-proof.txt | 8 drivers, one slot, through /chat, 30 repeats: one winner, no 500; the flaky first version and its cause | written; screenshot pending |
+| integrity | evidence/integrity/01-concurrency-proof.txt | 8 drivers, one slot, through /chat, 30 repeats: one winner, no 500; the flaky first version and its cause | written |
 | metrics | evidence/metrics.md (`python scripts/metrics_from_db.py --db ...`) | the judged measures computed from the database alone | written (small sample, stated) |
-| guardrails | evidence/guardrails/01-adversarial-before-after.md (`python scripts/guardrail_demo.py`) | four attacks: landed with the guard switched off, blocked with it on | written; screenshot pending |
+| guardrails | evidence/guardrails/01-adversarial-before-after.md (`python scripts/guardrail_demo.py`) | four attacks: landed with the guard switched off, blocked with it on | written |
 
 ## Added on feat/class-guidance-nov24 (2026-11-26/27)
 | Area | File | What it shows | Status |
 |---|---|---|---|
-| evals | evidence/evals/01-unnecessary-scheduling-rate.md | deterministic metric: 0.75 with the gate off, 0.0 with it on (5 conversations) | written; screenshot pending |
-| evals | evidence/evals/02-real-model-run-and-judge.md | the same 5 conversations with the real model (15,277 tokens) and the LLM judge: 0.0 unnecessary, judge agrees 5/5 | written; screenshot pending |
+| evals | evidence/evals/01-unnecessary-scheduling-rate.md | deterministic metric: 0.75 with the gate off, 0.0 with it on (5 conversations) | written |
+| evals | evidence/evals/02-real-model-run-and-judge.md | the same 5 conversations with the real model (15,277 tokens) and the LLM judge: 0.0 unnecessary, judge agrees 5/5 | written |
 | edge cases | evidence/edge-cases/01-edge-cases-before-after.md (`python scripts/scenario_run.py --edge-only`) | APT1013A released, APT1014A rejected with a reason code and a compatible slot offered, APT1005 flagged and never changed, replacement proposed for approval | written; screenshot of the terminal pending |
-| integrity | evidence/integrity/02-concurrency-with-edge-cases.txt | 8 drivers one slot, sweep off and on, 30 repeats | written; screenshot pending |
+| integrity | evidence/integrity/02-concurrency-with-edge-cases.txt | 8 drivers one slot, sweep off and on, 30 repeats | written |
 | audit | audit/findings.md (item 6 section), evidence/01-data-audit/14-bad-data-class-guidance.txt | the real bad-data findings before any fix | written |
 
 | edge cases | evidence/ownership/01-before-after.md, evidence/ladder/01-ladder-run.md, evidence/solver/01-score-vs-fcfs.md | facility ownership (`scripts/ownership_demo.py`), escalation ladder (`scripts/ladder_demo.py`), priority score vs first come first served (`scripts/solver_demo.py`) | written; screenshots of the terminals pending |
-| pii | evidence/pii/01-eval-misses.md (`python scripts/pii_eval.py`) | recall per PII class, every miss verbatim, the Indian names gap | written; screenshot pending |
-| scenario | evidence/scenario-run/01-scripted-seven-point-run.md, evidence/replan/01-score-vs-fcfs-replan.md, evidence/handoffs/01-one-per-shipment-and-reason.md, evidence/metrics.md | all seven points in one scripted run (point 7 is the facility replan), one hand-off per shipment and reason, and the judged measures of the run (labelled: scripted, demo clock, not production data) | written; screenshots pending |
-| robustness | evidence/degraded/01-no-model.md (`python scripts/degraded_demo.py`) | the assistant with no model: what still works and what becomes a hand-off | written; screenshot pending |
-| fleet-map | evidence/fleet-map/01-on-time-but-90-km-away.md (`python scripts/fleet_demo.py --write`) | a driver who says 'on time' but is 90 km away is flagged LOW and the ETA corrected; Ops > Fleet map | written; screenshots pending |
-| fleet-map replies | evidence/fleet-map/02-tracking-replies.md (`python scripts/tracking_replies_demo.py --write`) | what the driver is told when tracking disagrees, and with no slot | written; screenshot pending (04-driver-tracking.png) |
-| deploy | .github/workflows/deploy.yml, deploy/docker-compose.prod.yml, deploy/server_update.sh, docs/deploy.md | CI builds on push to main; image published to GHCR; server pulls by cron. Local checks: compose config with a dummy env, linux/amd64 buildx build | written; screenshots pending (Actions run, GHCR package) |
+| pii | evidence/pii/01-eval-misses.md (`python scripts/pii_eval.py`) | recall per PII class, every miss verbatim, the Indian names gap | written |
+| scenario | evidence/scenario-run/01-scripted-seven-point-run.md, evidence/replan/01-score-vs-fcfs-replan.md, evidence/handoffs/01-one-per-shipment-and-reason.md, evidence/metrics.md | all seven points in one scripted run (point 7 is the facility replan), one hand-off per shipment and reason, and the judged measures of the run (labelled: scripted, demo clock, not production data) | written |
+| robustness | evidence/degraded/01-no-model.md (`python scripts/degraded_demo.py`) | the assistant with no model: what still works and what becomes a hand-off | written |
+| fleet-map | evidence/fleet-map/01-on-time-but-90-km-away.md (`python scripts/fleet_demo.py --write`) | a driver who says 'on time' but is 90 km away is flagged LOW and the ETA corrected; Ops > Fleet map | written |
+| fleet-map replies | evidence/fleet-map/02-tracking-replies.md (`python scripts/tracking_replies_demo.py --write`) | what the driver is told when tracking disagrees, and with no slot | written |
+| deploy | .github/workflows/deploy.yml, deploy/docker-compose.prod.yml, deploy/server_update.sh, docs/deploy.md | CI builds on push to main; image published to GHCR; server pulls by cron. Local checks: compose config with a dummy env, linux/amd64 buildx build | written |
 | submission-pack | docs/problem-definition-and-audit.md (`python scripts/build_audit_doc.py <seed db>`), evidence/scenario/seven-point-run-ending-in-escalation.md (`python scripts/scenario_run.py --out ...`), evidence/integrity/03-integrity-report.md (`python scripts/integrity_report.py`) | portal items 1, 4 and 5: audit with real query output, scripted run ending in the one SHP1015 escalation, 60 races / 480 requests / 0 double bookings | written; video of the run pending |
+
+## Live-site screenshots (taken on https://54-79-94-55.sslip.io/app, 29 Nov 2026, demo clock about 10:24)
+| file | shows | used in |
+|---|---|---|
+| evidence/screenshots/01-warehouse-queue-before-sweep.jpg | warehouse queue before the bad-data sweep: SHP1013 (lapsed), SHP1014, SHP1017 | evidence/06-scenario-run/04-live-site-bad-data-sweep.md |
+| evidence/screenshots/02-shp1015-handoff-record-top.jpg | ops hand-offs list and the top of the SHP1015 NO_FEASIBLE_SLOT record | evidence/scenario/seven-point-run-ending-in-escalation.md |
+| evidence/screenshots/03-shp1015-handoff-record-bottom.jpg | the rest of the record: holds tried, options shown, reason code, next step | evidence/scenario/seven-point-run-ending-in-escalation.md |
+| evidence/screenshots/04-bad-data-sweep-done.jpg | "Bad-data sweep done: 3 action(s)" | evidence/06-scenario-run/04-live-site-bad-data-sweep.md |
+| evidence/screenshots/05-warehouse-queue-after-sweep.jpg | queue after the sweep: SHP1013 and SHP1014 gone, system proposal for SHP1005 on D2 11:00-12:00 | evidence/06-scenario-run/04-live-site-bad-data-sweep.md |
+
+Not included (no image supplied): LangSmith run list and L6 traces, Ops > Fleet map, fleet detail card, driver tracking chat. Their evidence is the stored text output named in each case note.

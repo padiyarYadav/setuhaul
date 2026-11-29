@@ -12,4 +12,4 @@ Empty output = 0 rows (re-run 2026-11-20 confirmed the query executes).
 - **Fix or guardrail:** Keep an overlap check in the feasibility layer anyway.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `01-overlapping-slots.txt` -> `evidence/01-data-audit/01-overlapping-slots.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/01-overlapping-slots.sql`, raw output `evidence/01-data-audit/01-overlapping-slots.txt`.

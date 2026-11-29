@@ -23,6 +23,4 @@
 - **Re-test result:** run 5 final: 0 candidate failures on all 10 cases; run 6: 0 on L1 and L6 after the last change. Limits: one model, one temperature, ten scripted conversations, deterministic checks only (no LLM judge yet), the simulated drivers are polite and cooperative (no adversarial or abusive users yet), and L5's 'option disappears' world change is injected by the harness.
 - **Limits of the checks (from code review):** `INVENTED_TIME` accepts any time that appears in any tool result of the conversation (including slots that were not offered) and in the seeded history, and flags computed times (such as ETA plus unload) that no tool returned; names are not redacted in traces (phones, emails, UPI, Aadhaar, vehicle and licence numbers are); the failure-1 quote in the re-test is part of a longer reply that also says the current slot may not work.
 - **Slide use:** 'What we ran, what broke, what we changed' one-slide table (runs 1 to 6) plus the 3 to 4 failure stories (1, 2, 3 and 4).
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith project `setuhaul` run list for the 6 runs (names and counts) -> evidence/03-failures/00-langsmith-runs.png
-  - [ ] screenshot: terminal output of the final full run (10 cases, 0 candidates) -> evidence/03-failures/00-final-run.png
+- **Evidence format:** no LangSmith or terminal image is included. The run-by-run results are in the table above; each run's stored output is `evidence/03-failures/ladder-run-*/summary.md` (the final full run: `evidence/03-failures/ladder-run-5-final/summary.md`).

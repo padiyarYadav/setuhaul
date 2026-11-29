@@ -50,7 +50,7 @@ def main() -> int:
         (ROOT / "evidence/fleet-map/02-tracking-replies.md").write_text(
             "# 02 What the driver is told when tracking disagrees\n\n**Date**: " + date.today().isoformat() + " | scripted model, copy of the DB, SIMULATED position 130 km from Jaipur, demo clock 10:15 (`python scripts/tracking_replies_demo.py --write`)\n\n"
             + text + "\n\n## Why it matters\nDecision 3: a claim is cross-checked; the driver is told why the ETA differs and is asked for the real time. Code adds the sentence when the model omits it; with no slot, no 'options start from' is claimed.\n\n"
-            "## Screenshot checklist\n- [ ] screenshot: the driver chat with the tracking sentence -> evidence/fleet-map/04-driver-tracking.png\n")
+            "## Evidence format\nThe replies above are the output of `python scripts/tracking_replies_demo.py` (text only, no image).\n")
     return 0
 
 

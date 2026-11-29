@@ -346,6 +346,12 @@ def main() -> int:
         say("```json\n" + json.dumps(rec, indent=2, ensure_ascii=False, default=str) + "\n```\n")
         say(f"Hand-off id {final_rec['handoff_id']}, severity {final_rec.get('severity', '')}. What the driver reads:\n")
         say("> " + final_reply.replace("\n", "\n> ") + "\n")
+        say("**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), no options shown, no holds tried, "
+            "next step for the warehouse planner.\n")
+        say("![Ops hand-offs list and the top of the SHP1015 hand-off record](../screenshots/02-shp1015-handoff-record-top.jpg)\n")
+        say("![The rest of the SHP1015 hand-off record: holds tried, options shown, reason code, suggested next step](../screenshots/03-shp1015-handoff-record-bottom.jpg)\n")
+        say("Note: the seed itself already contains an older row for SHP1015 (EXC005, reason shown as OTHER, the second row in the list). It has no hand-off record, so the console shows no record for it; "
+            "the first row is the complete record written by the code.\n")
     else:
         say("MISSING: no hand-off was written for SHP1015.\n")
     if a.edge_out:

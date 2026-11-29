@@ -115,7 +115,7 @@ evidence/<area>/<NN-short-name>.md. Areas: 01-data-audit, 02-integrity, 03-failu
 Template (keep terse): Title | Date/time | What we did | What happened (paste raw output: SQL result, test output, trace id/link) |
 Why it matters (rubric or decision number) | Fix or guardrail | Re-test result | Slide use (one line) | Screenshot checklist.
 Save raw artifacts beside it (txt/csv/json), redacting keys and phone numbers. Claude Code cannot screenshot LangSmith or a browser
-on its own: add lines like `[ ] screenshot: LangSmith trace of failure -> evidence/03-failures/02-leak.png` and, at the end of every task,
+on its own: add a line such as (example only, this file does not exist) `screenshot to capture: LangSmith trace of a failure -> evidence/03-failures/<NN-name>.png` and, at the end of every task,
 list the screenshots still pending so Yadi can capture them (Win+Shift+S or Cmd+Shift+4). Playwright for local UI screenshots only after asking (cost/setup).
 Keep evidence/INDEX.md: one row per case with status (written / screenshot done / on slide). Commit evidence with the feature PR.
 

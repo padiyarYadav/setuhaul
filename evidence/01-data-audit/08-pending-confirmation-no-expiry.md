@@ -28,4 +28,4 @@ OM005                   APT1019         SMS      2026-08-04T10:11:00+05:30  DELI
 - **Fix or guardrail:** slot_holds.hold_expires_ts plus explicit now parameter; state the 30 min assumption.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `08-pending-confirmation-no-expiry.txt` -> `evidence/01-data-audit/08-pending-confirmation-no-expiry.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/08-pending-confirmation-no-expiry.sql`, raw output `evidence/01-data-audit/08-pending-confirmation-no-expiry.txt`.

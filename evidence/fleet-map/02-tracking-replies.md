@@ -37,5 +37,5 @@ Thanks, noted. Our tracking shows you about 130 km from SetuHaul Jaipur Distribu
 ## Why it matters
 Decision 3: a claim is cross-checked; the driver is told why the ETA differs and is asked for the real time. Code adds the sentence when the model omits it; with no slot, no 'options start from' is claimed.
 
-## Screenshot checklist
-- [ ] screenshot: the driver chat with the tracking sentence -> evidence/fleet-map/04-driver-tracking.png
+## Evidence format
+The replies above are the output of `python scripts/tracking_replies_demo.py` (text only, no image).

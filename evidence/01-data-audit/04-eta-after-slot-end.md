@@ -23,4 +23,4 @@ APT1020         SHP1020      60                   60
 - **Fix or guardrail:** Rule: arrival (max(ETA, now)+gate-to-dock) <= slot start and unload fits the slot.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `04-eta-after-slot-end.txt` -> `evidence/01-data-audit/04-eta-after-slot-end.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/04-eta-after-slot-end.sql`, raw output `evidence/01-data-audit/04-eta-after-slot-end.txt`.

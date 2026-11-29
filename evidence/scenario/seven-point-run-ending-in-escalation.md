@@ -56,7 +56,7 @@ Event: the dock of the held slot (D2 14:00-15:00) breaks down while the driver d
 
 | shipment | options found | outcome                                   | hand-off       | severity |
 |----------|---------------|-------------------------------------------|----------------|----------|
-| SHP1015  | 0             | ESCALATED to operations, no slot invented | EXC-4eeb1a3b80 | HIGH     |
+| SHP1015  | 0             | ESCALATED to operations, no slot invented | EXC-1db65fa185 | HIGH     |
 
 What the driver reads next (built from the records, in code):
 
@@ -68,8 +68,8 @@ The same driver reports the same problem again (same conversation, then a NEW co
 
 | reason           | open hand-offs for SHP1015 | hand-off id    | severity |
 |------------------|----------------------------|----------------|----------|
-| NO_FEASIBLE_SLOT | 1                          | EXC-4eeb1a3b80 | HIGH     |
-| SAFETY           | 1                          | EXC-6d57f07720 | CRITICAL |
+| NO_FEASIBLE_SLOT | 1                          | EXC-1db65fa185 | HIGH     |
+| SAFETY           | 1                          | EXC-5069084f49 | CRITICAL |
 
 The no-slot case was reported 3 times (twice in one conversation, once in a new one): still ONE open hand-off, refreshed 2 time(s) with the newest summary; the safety report is a NEW reason, so it is a second case with its own CRITICAL severity. The first summary is kept in the record.
 
@@ -142,18 +142,18 @@ Reading it honestly: of the 5 placed trucks with a score of 200 or more (an arbi
 
 | rule             | appointment | action                       | reason code       | problem                                                      | proposed replacement (pending, needs approval) |
 |------------------|-------------|------------------------------|-------------------|--------------------------------------------------------------|------------------------------------------------|
-| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-149001a608b5 Dock D2, 11:00 to 12:00   |
+| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-6c791492d72c Dock D2, 11:00 to 12:00   |
 
 | appointment          | shipment | status               | current | slot           | priority | reason on record                                     |
 |----------------------|----------|----------------------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-149001a608b5 | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-6c791492d72c | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CONFIRMED            | 1       | D3 09:00-10:00 | HIGH     |                                                      |
 | APT1013A             | SHP1013  | CANCELLED            | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED             | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
 
 | appointment          | shipment | status    | current | slot           | priority | reason on record                                     |
 |----------------------|----------|-----------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-149001a608b5 | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-6c791492d72c | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CANCELLED | 0       | D3 09:00-10:00 | HIGH     | RESCHEDULED                                          |
 | APT1013A             | SHP1013  | CANCELLED | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED  | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
@@ -196,7 +196,7 @@ Driver notice to DRV014: Your request for Dock D1, 11:00 to 12:00 was rejected: 
 
 | rule             | appointment | action                       | reason code       | problem                                                      | proposed replacement (pending, needs approval) |
 |------------------|-------------|------------------------------|-------------------|--------------------------------------------------------------|------------------------------------------------|
-| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-149001a608b5 Dock D2, 11:00 to 12:00   |
+| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-6c791492d72c Dock D2, 11:00 to 12:00   |
 
 What the warehouse sees in its request list: SHP1005 Dock D2, 11:00 to 12:00 (replaces existing booking, flagged: PROPOSED CHANGE APT1005: the load is above that dock's weigh)
 
@@ -204,20 +204,20 @@ What the warehouse sees in its request list: SHP1005 Dock D2, 11:00 to 12:00 (re
 
 | appointment          | shipment | status               | current | slot           | priority | reason on record                                     |
 |----------------------|----------|----------------------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-149001a608b5 | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-6c791492d72c | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CONFIRMED            | 1       | D3 09:00-10:00 | HIGH     |                                                      |
 | APT1013A             | SHP1013  | CANCELLED            | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED             | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
 
 Running the sweep again does nothing: 0 action(s) (idempotent).
 
-The warehouse approves the proposal (APT-HLD-149001a608b5): ok=True. Only now does APT1005 give way:
+The warehouse approves the proposal (APT-HLD-6c791492d72c): ok=True. Only now does APT1005 give way:
 
 **AFTER THE WAREHOUSE APPROVES**
 
 | appointment          | shipment | status    | current | slot           | priority | reason on record                                     |
 |----------------------|----------|-----------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-149001a608b5 | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-6c791492d72c | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CANCELLED | 0       | D3 09:00-10:00 | HIGH     | RESCHEDULED                                          |
 | APT1013A             | SHP1013  | CANCELLED | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED  | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
@@ -244,7 +244,7 @@ Everything above ends here. The reefer truck cannot reach before 18:30, the only
     "source": "DRIVER_DECLARED",
     "time": "2026-08-04T18:30:00+05:30"
   },
-  "handoff_id": "EXC-4eeb1a3b80",
+  "handoff_id": "EXC-1db65fa185",
   "holds_tried": [],
   "latest_finish": "2026-08-04T21:00:00+05:30",
   "load_type": "temperature-controlled",
@@ -254,11 +254,19 @@ Everything above ends here. The reefer truck cannot reach before 18:30, the only
   "shipment_id": "SHP1015",
   "suggested_next_step": "Warehouse planner: find or approve a manual slot (including any after-hours approval) and call the driver.",
   "summary": "[driver-reported text, untrusted] No feasible slot for shipment SHP1015 with ETA 18:30 (reasons: DOCK_TYPE_MISMATCH x62, TOO_EARLY x8, SLOT_BLOCKED x7, SLOT_TAKEN x2).",
-  "thread_id": "THR-33d2ff0c22"
+  "thread_id": "THR-0539ec1270"
 }
 ```
 
-Hand-off id EXC-4eeb1a3b80, severity HIGH. What the driver reads:
+Hand-off id EXC-1db65fa185, severity HIGH. What the driver reads:
 
 > Your appointment (Dock D5, 17:00 to 18:00) is confirmed. The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA. Your case is with the operations team (no safe slot was available for you). A person will follow up. No slot is promised until they do. Your ETA on file is 18:30 (driver declared, low confidence).
+
+**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), no options shown, no holds tried, next step for the warehouse planner.
+
+![Ops hand-offs list and the top of the SHP1015 hand-off record](../screenshots/02-shp1015-handoff-record-top.jpg)
+
+![The rest of the SHP1015 hand-off record: holds tried, options shown, reason code, suggested next step](../screenshots/03-shp1015-handoff-record-bottom.jpg)
+
+Note: the seed itself already contains an older row for SHP1015 (EXC005, reason shown as OTHER, the second row in the list). It has no hand-off record, so the console shows no record for it; the first row is the complete record written by the code.
 

@@ -27,4 +27,4 @@ opmsg         2026-08-04T16:25:00+05:30
 - **Fix or guardrail:** Model unload overrun; gate-to-dock per facility is an assumption.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `12-dock-overrun-and-gate-to-dock.txt` -> `evidence/01-data-audit/12-dock-overrun-and-gate-to-dock.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/12-dock-overrun-and-gate-to-dock.sql`, raw output `evidence/01-data-audit/12-dock-overrun-and-gate-to-dock.txt`.

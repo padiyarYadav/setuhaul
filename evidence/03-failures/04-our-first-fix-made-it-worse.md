@@ -6,5 +6,4 @@
 - **Fix or guardrail:** Replaced the validator with the grounding rule. Added three checks that would have caught this: `RE_ASKED_KNOWN_FACT` (asks for a delay the driver already gave), `LEAKED_TOOL_TALK`, and expectations that a conversation must reach options or a hold (`NO_OPTIONS_OFFERED`, `NO_HOLD_MADE`).
 - **Re-test result:** Run 3 with the stronger checks flagged 20 candidate failures across 5 cases (root cause in failure 5). Run 5 (final, all 10 cases): 0.
 - **Slide use:** Failure story #4: 'Our first guardrail made things worse. Only reading transcripts showed it. We then made the checks measure the conversation, not just the rules.'
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace: run-2 L4 reply containing 'I cannot use both the stated ETA and the delay minutes' -> evidence/03-failures/04-trace-before.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-2/L4-three-trucks.json`.

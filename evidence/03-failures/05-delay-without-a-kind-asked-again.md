@@ -6,5 +6,4 @@
 - **Fix or guardrail:** `delay_kind` now defaults to `TOTAL_DELAY`; `REPAIR_ONLY` must be explicit (still asks). Prompt tightened: do not ask total-versus-repair unless the driver talks about repair time; never ask for a fact already given; quote times exactly as the tools return them.
 - **Re-test result:** Run 4: L3-reefer shows options on dock D5 only; L4 completes the whole flow; L5-option-disappears reaches the held option, the dock breakdown and the plain-words explanation. Test: `test_a_delay_without_a_kind_means_total_delay_not_a_question`.
 - **Slide use:** Failure story #5 (short): 'The model left out an optional field; our rule treated that as missing data. The default belongs in the tool.'
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace: run-3 L3-reefer declare_eta args without delay_kind and the needs_clarification result -> evidence/03-failures/05-trace-before.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-3/L3-reefer.json`.

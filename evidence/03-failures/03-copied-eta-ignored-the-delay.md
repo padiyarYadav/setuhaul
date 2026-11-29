@@ -6,5 +6,4 @@
 - **Fix or guardrail:** `declare_eta` grounds a stated time in the driver's CURRENT message: a stated arrival only counts if that time is in what the driver just said; otherwise code ignores it and uses the delay. When no delay is given and the stated time is not in the message, nothing is recorded (see failure 7). ETA delays are measured against the plan, so retries and corrections replace and never stack.
 - **Re-test result:** Run 4 L4: DRV012 ETA 10:45 (plan 09:45 + 60). Tests: `test_a_stated_time_only_counts_if_the_driver_actually_said_it`, `test_eta_retries_and_corrections_replace_they_never_stack`.
 - **Slide use:** Failure story #3 (with the honest follow-up in failure 4).
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace: run-1 L4 DRV012 declare_eta args showing stated_eta 11:10 and delay_minutes 60 -> evidence/03-failures/03-trace-before.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-1/L4-three-trucks.json`.
