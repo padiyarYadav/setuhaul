@@ -4,6 +4,8 @@
 
 **Live demo:** https://54-79-94-55.sslip.io/app
 
+**Design:** high-level design with diagrams (system, API and agent internals, slot states, deployment, trust boundaries): [docs/hld.md](docs/hld.md).
+
 ## Run it (one command)
 ```
 ./run_local.sh
