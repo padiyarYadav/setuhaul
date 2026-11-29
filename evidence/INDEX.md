@@ -61,7 +61,7 @@ Narrative and severity ranking: `audit/findings.md`. Evidence is kept as text (q
 | deploy | .github/workflows/deploy.yml, deploy/docker-compose.prod.yml, deploy/server_update.sh, docs/deploy.md | CI builds on push to main; image published to GHCR; server pulls by cron. Local checks: compose config with a dummy env, linux/amd64 buildx build | written |
 | submission-pack | docs/problem-definition-and-audit.md (`python scripts/build_audit_doc.py <seed db>`), evidence/scenario/seven-point-run-ending-in-escalation.md (`python scripts/scenario_run.py --out ...`), evidence/integrity/03-integrity-report.md (`python scripts/integrity_report.py`) | portal items 1, 4 and 5: audit with real query output, scripted run ending in the one SHP1015 escalation, 60 races / 480 requests / 0 double bookings | written; video of the run pending |
 
-## Live-site screenshots (five from https://54-79-94-55.sslip.io/app, 29 Nov 2026, demo clock about 10:24; two from LangSmith)
+## Live-site screenshots (five from https://54-79-94-55.sslip.io/app, 29 Nov 2026, demo clock about 10:24; two from LangSmith, four more from the live site)
 | file | shows | used in |
 |---|---|---|
 | evidence/screenshots/01-warehouse-queue-before-sweep.jpg | warehouse queue before the bad-data sweep: SHP1013 (lapsed), SHP1014, SHP1017 | evidence/06-scenario-run/04-live-site-bad-data-sweep.md |
@@ -71,5 +71,8 @@ Narrative and severity ranking: `audit/findings.md`. Evidence is kept as text (q
 | evidence/screenshots/05-warehouse-queue-after-sweep.jpg | queue after the sweep: SHP1013 and SHP1014 gone, system proposal for SHP1005 on D2 11:00-12:00 | evidence/06-scenario-run/04-live-site-bad-data-sweep.md |
 | evidence/screenshots/langsmith-runs.jpg | LangSmith project `setuhaul`, last 14 days: 1,369 traces, 1% errors, tokens and cost not recorded (LangSmith keeps traces 14 days: this is the lasting record) | evidence/03-failures/00-method-and-totals.md |
 | evidence/screenshots/langsmith-reefer-trace-20nov.jpg | a real-model reefer conversation from 20 Nov 2026, an earlier build: declare_eta then list_options | evidence/03-failures/00-method-and-totals.md, 01-promised-escalation-never-made.md, evidence/06-scenario-run/01-seven-point-scenario.md |
-
-Not included (no image supplied): Ops > Fleet map, fleet detail card, driver tracking chat. Their evidence is the stored text output named in each case note.
+| evidence/screenshots/fleet-map.jpg | Ops > Fleet map: 14 drivers tracked, 5 on time, 8 late, 1 position mismatch (simulated positions, demo clock 10:11) | evidence/fleet-map/01-on-time-but-90-km-away.md |
+| evidence/screenshots/fleet-detail.jpg | mismatch filter, SHP1012: 111.1 km out, arrives 12:58 by position vs 11:10 declared, LOW | evidence/fleet-map/01-on-time-but-90-km-away.md |
+| evidence/screenshots/driver-tracking.jpg | driver chat: the tracking sentence relayed after "I am arriving on time" | evidence/fleet-map/02-tracking-replies.md |
+| evidence/screenshots/driver-login-code-toast.jpg | driver sign-in on the demo: the code is shown on screen because there is no real SMS | evidence/06-scenario-run/05-live-site-driver-login.md |
+ Their evidence is the stored text output named in each case note.
