@@ -53,8 +53,8 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:8px
 table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--outline);border-radius:12px;overflow:hidden}
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--outline);font-size:14px;vertical-align:middle}
 th{background:var(--cont);font:600 12px "Reddit Sans";text-transform:uppercase;letter-spacing:.2px;color:var(--var)}
-.split>*{min-width:0}.split{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:16px;align-items:start}
-@media(max-width:800px){.split{grid-template-columns:1fr}.wide{padding:12px}table{display:block;overflow-x:auto}}
+.split>*{min-width:0}.split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px;align-items:start}
+@media(max-width:800px){.split{grid-template-columns:minmax(0,1fr)}.wide{padding:12px}table{display:block;overflow-x:auto}}
 .hrow{width:100%;text-align:left;background:var(--surface);border:1px solid var(--outline);border-radius:12px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:6px;font:inherit}
 .hrow.sel{border:2px solid var(--primary);background:var(--pc)}
 .kv{display:grid;grid-template-columns:160px 1fr;gap:4px 12px;font-size:14px}.kv dt{color:var(--var);font-weight:600}.kv dd{margin:0;word-break:break-word}
