@@ -31,4 +31,4 @@ ETA012         2026-08-04T12:45:00+05:30  LOW              Driver expects arriva
 - **Fix or guardrail:** Store source and confidence; define source-trust order (decision 3).
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `07-stale-eta-vs-chat.txt` -> `evidence/01-data-audit/07-stale-eta-vs-chat.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/07-stale-eta-vs-chat.sql`, raw output `evidence/01-data-audit/07-stale-eta-vs-chat.txt`.

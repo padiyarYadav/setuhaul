@@ -33,4 +33,4 @@ FAC-JAI-01   08:00                            22:00                          79
 - **Fix or guardrail:** Treat start >= 21:00 as manual approval (escalate); state the boundary assumption.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `10-slots-outside-hours-rule005.txt` -> `evidence/01-data-audit/10-slots-outside-hours-rule005.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/10-slots-outside-hours-rule005.sql`, raw output `evidence/01-data-audit/10-slots-outside-hours-rule005.txt`.

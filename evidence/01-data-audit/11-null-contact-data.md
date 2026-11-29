@@ -23,4 +23,4 @@ OM004                   night.shift@setuhaul.example  FAILED
 - **Fix or guardrail:** Never treat a failed message as confirmation; hand-off record must not depend on email.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `11-null-contact-data.txt` -> `evidence/01-data-audit/11-null-contact-data.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/11-null-contact-data.sql`, raw output `evidence/01-data-audit/11-null-contact-data.txt`.

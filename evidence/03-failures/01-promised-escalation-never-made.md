@@ -6,6 +6,7 @@
 - **Fix or guardrail:** Two code guardrails, no prompt reliance. (1) `list_options` writes the hand-off itself in code when no feasible slot exists (`NO_FEASIBLE_SLOT`, with ETA, priority, load type, latest finish, options tried) and tells the model it already happened. (2) `guardrails.promises_handoff` + `service.handle_chat`: any reply that promises a person will follow up must be backed by an `ESCALATED` record, otherwise the system creates the hand-off and records `by: guardrail`.
 - **Re-test result:** Runs 2, 5 and 6: `handoffs: [['SHP1015','ESCALATED']]`, reply *"No feasible slot exists. A person will follow up with you."* Unit tests: `test_no_feasible_slot_writes_the_handoff_in_code_not_on_the_models_word`, `test_a_promise_of_human_follow_up_is_always_backed_by_a_record`, `test_promise_detector` (8 cases).
 - **Slide use:** Failure story #1: 'The model said it would escalate. It did not. We moved escalation into code and added a guardrail that makes every promise true.'
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace of the L6 run-1 chat_turn showing list_options then a reply with no escalate call -> evidence/03-failures/01-trace-before.png
-  - [ ] screenshot: LangSmith trace of the L6 run-5 chat_turn (hand-off written inside list_options) -> evidence/03-failures/01-trace-after.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-1/L6-no-slot.json` and `evidence/03-failures/ladder-run-5-final/L6-no-slot.json`.
+  - Related LangSmith trace (a reefer conversation like the L6 case, not the run-1 or run-5 trace): A real-model reefer conversation from 20 Nov 2026, an earlier build (not one of the numbered ladder runs): the driver reports a failed reefer unit, the trace shows `declare_eta` then `list_options`, and the reply says the current slot may not work. LangSmith keeps traces for 14 days, so these screenshots are the lasting record; the stored run transcripts remain the full text evidence.
+
+  ![LangSmith trace of a reefer conversation, 20 Nov 2026](../screenshots/langsmith-reefer-trace-20nov.jpg)

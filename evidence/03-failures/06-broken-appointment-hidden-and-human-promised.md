@@ -6,5 +6,4 @@
 - **Fix or guardrail:** `get_shipment_context` and `declare_eta` now return `must_tell_driver`, plain sentences about the current appointment with dock events first. The model's prompt says to relay them. The promise guardrail from failure 1 covers the promised human.
 - **Re-test result:** Runs 2 to 5: *"Your appointment for SHP1005 at Dock D3 from 09:00 to 10:00 may not be usable. Dock D3 has a breakdown until 13:00, and your load is above that dock's weight limit."* Test: `test_the_drivers_broken_appointment_is_surfaced_in_plain_words_dock_event_first`.
 - **Slide use:** Failure story #6 (optional): ties the data audit to a conversation outcome.
-- **Screenshot checklist:**
-  - [ ] screenshot: LangSmith trace: run-1 L5 get_shipment_context result and the reply -> evidence/03-failures/06-trace-before.png
+- **Evidence format:** no trace image is included. The full conversation and tool calls are stored as text in `evidence/03-failures/ladder-run-1/L5-appointment-at-risk.json`.

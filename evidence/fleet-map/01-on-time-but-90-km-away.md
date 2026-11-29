@@ -25,6 +25,13 @@ Decision 3 (revised ETA rule and confidence): a declared ETA is a claim; a posit
 ## Slide use
 One table: the claim vs the position, and the flag that ops sees on the Fleet map.
 
-## Screenshot checklist
-- [ ] screenshot: Ops > Fleet map with a red mismatch marker -> evidence/fleet-map/02-fleet-map.png
-- [ ] screenshot: the detail card of one mismatch -> evidence/fleet-map/03-detail.png
+## Evidence format
+The table above is the output of `python scripts/fleet_demo.py` (text only, no image). The same mismatch flag is what Ops > Fleet map shows on the live site.
+
+**Live site, Ops > Fleet map (demo clock 10:11, simulated positions):** 14 drivers tracked, 5 on time, 8 late, 1 position mismatch (the red marker).
+
+![Fleet map on the live site](../screenshots/fleet-map.jpg)
+
+**Mismatch filter with SHP1012 (DRV012) selected:** 111.1 km from the facility, arrives 12:58 by position against 11:10 declared, confidence LOW, source SIMULATED, speed assumption 40 km/h.
+
+![Fleet map, mismatch detail for SHP1012](../screenshots/fleet-detail.jpg)

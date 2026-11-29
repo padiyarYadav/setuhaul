@@ -46,17 +46,8 @@ Overlapping time windows on a dock (the `UNIQUE (dock_id, slot_start_ts, slot_en
 - Ambiguous driver shipments must be clarified, never guessed (6).
 - Do not clean the data: the planted problems are the test.
 
-## Screenshots pending (Yadi)
-- [ ] `[02]` APT1005 + DEVT001 rows -> `evidence/01-data-audit/02-*.png`
-- [ ] `[04]` APT1006 + APT1015A rows
-- [ ] `[12]` APT1002 + APT1004 rows
-- [ ] `[03]` weight rows
-- [ ] `[05]` DRV004 rows and THR010 NULL shipment_id
-- [ ] `[08]` pragma result and pending ages
-- [ ] `[06]` shared dedupe_key
-- [ ] `[11]` CON005 and OM004 rows
-- [ ] `[07]` ORIGINAL_PLAN rows from `v_latest_eta`
-- [ ] `[01]` and `[09]` clean results
+## Evidence format
+Every issue above is kept as text: the query in `evidence/01-data-audit/NN-*.sql` and its raw output in `evidence/01-data-audit/NN-*.txt` (the bracketed number). `docs/problem-definition-and-audit.md` reproduces each query with its real output. No image files are used.
 
 ## Class guidance item 6: bad data (2026-11-26). Findings BEFORE any fix
 SQL: `scripts/audit_bad_data.py` (pre-written, read-only, run on a copy of the seed). Raw output: evidence/01-data-audit/14-bad-data-class-guidance.txt.

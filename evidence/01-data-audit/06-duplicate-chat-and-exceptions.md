@@ -32,4 +32,4 @@ DRV006     SHP1006      2          THR001,THR009
 - **Fix or guardrail:** Idempotency key + unique index on the work copy; dedupe before processing.
 - **Re-test result:** n/a (audit only, data is not cleaned).
 - **Slide use:** data audit slide, one proof query per issue.
-- **Screenshot checklist:** [ ] screenshot: `06-duplicate-chat-and-exceptions.txt` -> `evidence/01-data-audit/06-duplicate-chat-and-exceptions.png`
+- **Evidence format:** the result is kept as text, not an image: query `evidence/01-data-audit/06-duplicate-chat-and-exceptions.sql`, raw output `evidence/01-data-audit/06-duplicate-chat-and-exceptions.txt`.

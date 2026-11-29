@@ -61,8 +61,12 @@ Integrity (30 of 30, 0 of 15 vs 15 of 15 without protections); 4 guardrail failu
 - We found real failures with traces (promised escalation never made, hallucinated ids, copied ETA) and added guardrails for each.
 - Honest limits: the replan is a read-only proposal on a simple rule (no optimiser), one model, scripted drivers, demo-grade auth, the deployed state is a snapshot with a demo clock.
 
-## Rehearsal checklist
-[ ] Ran scenes 1 to 4 end to end on the deployed config and timed them (target 6 minutes). [ ] Ran scene 3 twice: reset, restart, sweep within 15 minutes. [ ] Ran each terminal fallback once. [ ] Large font; `.env` and secrets not on screen. [ ] Know the answers: *what happens when two drivers pick the same slot? what does the model never do? why does the sweep not touch confirmed bookings? what is not built?*
+## Before presenting
+- Run scenes 1 to 4 end to end on the deployed config and time them (target 6 minutes).
+- Run scene 3 twice: reset, restart, bad-data sweep within 15 minutes.
+- Run each terminal fallback once.
+- Use a large font; keep `.env` and secrets off the screen.
+- Be ready to answer: what happens when two drivers pick the same slot? What does the model never do? Why does the sweep not touch confirmed bookings? What is not built?
 
 ## If the model is down on the day
 The service no longer answers 503. Status questions, safety and penalty messages, an option pick and a yes or no to a held slot still work with no model; a new delay report becomes a hand-off (the driver is told a person will follow up) and shows on the ops screen. Say so out loud and carry on with the screens (scene 3, scene 4), or show `evidence/degraded/01-no-model.md`. For the full delay flow, replay `python scripts/replay_run.py evidence/03-failures/ladder-run-5-final L2-vague-delay --tools`.

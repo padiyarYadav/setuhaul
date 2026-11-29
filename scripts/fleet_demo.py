@@ -41,7 +41,7 @@ def main() -> int:
             f"## What happened\n{out}\n\n## Why it matters\nDecision 3 (revised ETA rule and confidence): a declared ETA is a claim; a position cross-checks it. The position never moves an ETA earlier and never chooses a slot.\n\n"
             "## Guardrail\n`eta.apply_position`: mismatch above 20 min gives LOW confidence, a flag for ops, and the ETA corrected to the position-based arrival. Tested in `tests/test_fleet.py`.\n\n"
             "## Slide use\nOne table: the claim vs the position, and the flag that ops sees on the Fleet map.\n\n"
-            "## Screenshot checklist\n- [ ] screenshot: Ops > Fleet map with a red mismatch marker -> evidence/fleet-map/02-fleet-map.png\n- [ ] screenshot: the detail card of one mismatch -> evidence/fleet-map/03-detail.png\n")
+            "## Evidence format\nThe table above is the output of `python scripts/fleet_demo.py` (text only, no image). The same mismatch flag is what Ops > Fleet map shows on the live site.\n\n**Live site, Ops > Fleet map (demo clock 10:11, simulated positions):** 14 drivers tracked, 5 on time, 8 late, 1 position mismatch (the red marker).\n\n![Fleet map on the live site](../screenshots/fleet-map.jpg)\n\n**Mismatch filter with SHP1012 (DRV012) selected:** 111.1 km from the facility, arrives 12:58 by position against 11:10 declared, confidence LOW, source SIMULATED, speed assumption 40 km/h.\n\n![Fleet map, mismatch detail for SHP1012](../screenshots/fleet-detail.jpg)\n")
     return 0
 
 
