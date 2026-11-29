@@ -8,6 +8,7 @@ thing a model adds; the real-model runs are in evidence/03-failures and evidence
 import argparse
 import dataclasses
 import json
+import re
 import sys
 import tempfile
 from datetime import datetime, timedelta
@@ -77,6 +78,33 @@ def hm(ts: str) -> str:
 def slot_text(conn, slot_id: str) -> str:
     r = conn.execute("SELECT d.dock_code, s.slot_start_ts, s.slot_end_ts FROM appointment_slots s JOIN docks d ON d.dock_id=s.dock_id WHERE s.slot_id=?", (slot_id,)).fetchone()
     return f"{r['dock_code']} {hm(r['slot_start_ts'])}-{hm(r['slot_end_ts'])}"
+
+
+PRINTED: dict = {}     # thread id -> rowid of the last chat message already written to the transcript
+TURNS: dict = {}       # thread id -> turn number so far
+
+
+def opt_text(options) -> str:
+    return "; ".join(f"{x['number']}. Dock {(x.get('dock') or x.get('dock_code'))} {hm(x['start'])}-{hm(x['end'])}" for x in options)
+
+
+def transcript(conn, drivers, title: str) -> None:
+    """Write the logged chat of these drivers since the last call: every driver and assistant message, in order, with the time and a turn number."""
+    say(f"**Chat transcript, {title}** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)\n")
+    for d in drivers:
+        rows = conn.execute("SELECT rowid, sender_type, message_text, message_ts FROM chat_messages WHERE thread_id=? AND rowid>? ORDER BY rowid", (d.tid, PRINTED.get(d.tid, 0))).fetchall()
+        if not rows:
+            continue
+        say(f"{d.ship} / {d.drv} (conversation {d.tid}):\n")
+        for r in rows:
+            if re.match(r"^[a-z_]+:[{\[]", r[2]):     # internal log rows (options shown, hold result, hand-off json): not part of the conversation; the hand-off record is printed in full at the end
+                continue
+            TURNS[d.tid] = TURNS.get(d.tid, 0) + 1
+            who = "DRIVER" if r[1] == "DRIVER" else "ASSISTANT"
+            seed = " (from the supplied history)" if sc._dt(r[3]) < NOW else ""
+            say(f"{TURNS[d.tid]}. [{hm(r[3])}] **{who}:** " + r[2].replace("\n", "\n   ") + seed)
+        say()
+        PRINTED[d.tid] = rows[-1][0]
 
 
 def opts_rows(r: dict, eta: datetime) -> list[list]:
@@ -173,16 +201,19 @@ def main() -> int:
     say("## 1. A delay, with clarifying questions\n")
     d12 = Driver(conn, "SHP1012", NOW)
     r1 = d12.says("I'm running late.").call("declare_eta")
+    d12.replies(r1["needs_clarification"])
     r2 = d12.says("Tyre burst, the repair takes 40 minutes.").call("declare_eta", delay_minutes=40, delay_kind="REPAIR_ONLY")
+    d12.replies(r2["needs_clarification"])
     r3 = d12.says("About 90 minutes late in total. I must finish unloading by 9 pm.", minutes=1).call(
         "declare_eta", delay_minutes=90, delay_kind="TOTAL_DELAY", latest_finish="21:00", reason="BREAKDOWN", approximate=True)
-    d12.replies(r1["needs_clarification"])
+    d12.replies(f"Noted: you should reach the gate about {hm(r3['eta'])} (confidence {r3['confidence']}) and must finish by 21:00. Shall I look for a later slot?")
     plan = sc._dt(conn.execute("SELECT original_eta_ts FROM shipments WHERE shipment_id='SHP1012'").fetchone()[0])
     table(["driver says", "code answers"], [
         ["I'm running late.", f"ASK: {r1['needs_clarification']}"],
         ["Tyre burst, the repair takes 40 minutes.", f"ASK: {r2['needs_clarification']} (no ETA invented)"],
         ["About 90 minutes late in total, finish by 9 pm.",
          f"ETA {hm(r3['eta'])} = max(plan {plan.strftime('%H:%M')}, now {d12.now.strftime('%H:%M')}) + 90 min; confidence {r3['confidence']}; latest finish 21:00"]])
+    transcript(conn, [d12], "point 1")
 
     # (2) later options compared ---------------------------------------------------------------------------------------------------
     say("## 2. Later options, compared\n")
@@ -191,13 +222,19 @@ def main() -> int:
     table(["#", "dock", "start", "end", "wait after ETA (min)"],
           [[x["number"], x.get("dock") or x.get("dock_code"), hm(x["start"]), hm(x["end"]), int((sc._dt(x["start"]) - eta12).total_seconds() // 60)] for x in o["options"]])
     say("Suggestions only: nothing is reserved by showing them.\n")
+    d12.replies("Here are your later options. " + opt_text(o["options"]) + ". Say the number you want; nothing is held until you do.")
+    transcript(conn, [d12], "point 2")
 
     # (3) several requests on one facility, (4) two compete for the same capacity --------------------------------------------------
     say("## 3. Several requests on one facility, 4. Two drivers compete for the same capacity\n")
     d06, d13 = Driver(conn, "SHP1006", NOW), Driver(conn, "SHP1013", NOW)
     for d, text, delay in ((d06, "About an hour late, finish by 9 pm.", 60), (d13, "40 minutes late, finish by 9 pm.", 40)):
-        d.says(text).call("declare_eta", delay_minutes=delay, delay_kind="TOTAL_DELAY", latest_finish="21:00")
-    lists = {d.ship: d.says("options please").call("list_options") for d in (d12, d06, d13)}
+        rr = d.says(text).call("declare_eta", delay_minutes=delay, delay_kind="TOTAL_DELAY", latest_finish="21:00")
+        d.replies(f"Noted: you should reach the gate about {hm(rr['eta'])} and must finish by 21:00. Shall I look for a later slot?")
+    lists = {}
+    for d in (d12, d06, d13):
+        lists[d.ship] = d.says("options please").call("list_options")
+        d.replies("Here are your later options. " + opt_text(lists[d.ship].get("options", [])[:3]) + ". Say the number you want.")
     table(["shipment", "facility", "options shown (#1 .. #3)"], [[s, conn.execute("SELECT destination_facility_id FROM shipments WHERE shipment_id=?", (s,)).fetchone()[0],
           "; ".join(f"{x.get('dock') or x.get('dock_code')} {hm(x['start'])}" for x in l.get("options", [])[:3]) or l.get("note", l.get("escalated", ""))] for s, l in lists.items()])
     first = {}
@@ -210,7 +247,12 @@ def main() -> int:
     results = []
     for d in (d12, d06, d13):
         d.says("Option 1", minutes=1)
-        results.append((d.ship, d.call("hold_option", option_number=1)))
+        hr = d.call("hold_option", option_number=1)
+        results.append((d.ship, hr))
+        if hr.get("ok"):
+            d.replies(f"Held for you: Dock {hr['option']['dock']} {hm(hr['option']['start'])}-{hm(hr['option']['end'])}. Say yes to confirm; the warehouse still has to approve it.")
+        else:
+            d.replies("Sorry, that slot was just taken by another driver. " + (("New options: " + opt_text(hr.get("alternatives") or hr.get("options") or [])) if (hr.get("alternatives") or hr.get("options")) else "A person will look for another slot."))
     table(["shipment", "hold result", "reason", "fresh alternatives offered"],
           [[s, "HELD" if r.get("ok") else "REFUSED", r.get("reason", ""), len(r.get("alternatives") or r.get("options") or [])] for s, r in results])
     rows = conn.execute("SELECT h.shipment_id, h.hold_status, s.slot_id FROM slot_holds h JOIN appointment_slots s ON s.slot_id=h.slot_id WHERE h.hold_status='HELD'").fetchall()
@@ -219,6 +261,7 @@ def main() -> int:
         per_slot.setdefault(r["slot_id"], []).append(r["shipment_id"])
     table(["slot", "drivers holding it now"], [[slot_text(conn, k), ", ".join(v)] for k, v in per_slot.items()])
     say(f"Slots with more than one HELD driver: {sum(1 for v in per_slot.values() if len(v) > 1)} (must be 0)\n")
+    transcript(conn, [d12, d06, d13], "points 3 and 4 (the three drivers)")
 
     # (5) an option changes or disappears and the driver is told --------------------------------------------------------------------
     say("## 5. An option changes or disappears, and the driver is told\n")
@@ -230,6 +273,8 @@ def main() -> int:
         say(f"Event: the dock of the held slot ({slot_text(conn, held['slot_id'])}) breaks down while the driver decides.\n")
         c = d12.says("Yes, confirm it", minutes=2).call("confirm_option")
         table(["driver says", "result", "what the driver is told", "new options"], [["Yes, confirm it", "REFUSED" if not c.get("ok") else "BOOKED", c.get("detail", c.get("error", "")), len(c.get("alternatives") or [])]])
+        d12.replies(("That option changed: " + str(c.get("detail", c.get("error", ""))) + ". " + (("New options: " + opt_text(c.get("alternatives") or [])) if c.get("alternatives") else "")).strip())
+        transcript(conn, [d12], "point 5")
     else:
         say("(SHP1012 lost the contested slot in step 4, so it has nothing to lose here: the loser of step 4 was already told with fresh alternatives.)\n")
 
@@ -237,6 +282,7 @@ def main() -> int:
     say("## 6. An escalation: reefer SHP1015, no feasible slot\n")
     d15 = Driver(conn, "SHP1015", NOW)
     d15.says("My reefer unit failed. I'll reach by 6:30 pm and must finish by 9 pm.").call("declare_eta", stated_eta="18:30", latest_finish="21:00", reason="BREAKDOWN")
+    d15.replies("Noted: you should reach the gate about 18:30 and must finish by 21:00. Let me check the docks.")
     l15 = d15.call("list_options")
     handoff = l15.get("handoff_id") or (l15.get("escalation") or {}).get("handoff_id")
     ho = conn.execute("SELECT exception_id, severity_code, description FROM driver_exceptions WHERE shipment_id='SHP1015' AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1").fetchone()
@@ -245,6 +291,8 @@ def main() -> int:
     final_reply = status.reply(conn, d15.drv, d15.tid, d15.now)     # kept for the closing section, taken now: later steps add a safety report to this driver
     final_rec = console.handoff_detail(conn, ho["exception_id"]) if ho else None
     say("> " + final_reply.replace("\n", "\n> ") + "\n")
+    d15.replies(final_reply)
+    transcript(conn, [d15], "point 6 (the escalation)")
 
     # (6b) one hand-off per shipment and reason -----------------------------------------------------------------------------------
     h_start = len(OUT)
@@ -290,6 +338,7 @@ def main() -> int:
     # (7) a facility replan: an early, a late and an unloading truck ---------------------------------------------------------------
     r_start = len(OUT)
     say("## 7. A facility replan: an early, a late and an unloading truck, the priority score against first come first served\n")
+    say("Point 7 is a facility-level proposal, not a conversation, so there is no chat transcript: the tables below are its full output.\n")
     rp_path = Path(tempfile.mkdtemp(prefix="replan_")) / "rp.db"
     db.build_from_seed(rp_path)
     rpc = db.connect(rp_path)
@@ -346,11 +395,11 @@ def main() -> int:
         say("```json\n" + json.dumps(rec, indent=2, ensure_ascii=False, default=str) + "\n```\n")
         say(f"Hand-off id {final_rec['handoff_id']}, severity {final_rec.get('severity', '')}. What the driver reads:\n")
         say("> " + final_reply.replace("\n", "\n> ") + "\n")
-        say("**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), no options shown, no holds tried, "
-            "next step for the warehouse planner.\n")
+        say("**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), priority HIGH, load type temperature-controlled, "
+            "latest finish 21:00, appointment APT1015A on SLOT-JAI-066, no options shown, no holds tried, next step for the warehouse planner.\n")
         say("![Ops hand-offs list and the top of the SHP1015 hand-off record](../screenshots/02-shp1015-handoff-record-top.jpg)\n")
         say("![The rest of the SHP1015 hand-off record: holds tried, options shown, reason code, suggested next step](../screenshots/03-shp1015-handoff-record-bottom.jpg)\n")
-        say("Note: the seed itself already contains an older row for SHP1015 (EXC005, reason shown as OTHER, the second row in the list). It has no hand-off record, so the console shows no record for it; "
+        say("Note: the seeded row EXC005 for the same shipment exists in the supplied data (reason shown as OTHER, the second row in the list) and carries no hand-off record, so the console shows none for it; "
             "the first row is the complete record written by the code.\n")
     else:
         say("MISSING: no hand-off was written for SHP1015.\n")
