@@ -230,7 +230,3 @@ GitHub has no access to the server: the server pulls. One instance and one SQLit
 - **SQL is pre-written.** The model never writes SQL; a test fails on any statement built from anything unreviewed.
 - **Secrets stay in the environment.** Nothing secret is in the repository or the image. The demo SMS flag shows the login code on screen; with it on, a phone number alone signs a driver in (documented risk).
 - **Provider boundary.** The model provider receives masked text only; capacity data never leaves the database except as tool results the model needs to explain.
-
-## 7. Code structure (generated)
-
-_Not generated in this version of the document._
