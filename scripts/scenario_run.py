@@ -7,6 +7,7 @@ thing a model adds; the real-model runs are in evidence/03-failures and evidence
   python scripts/scenario_run.py [--out evidence/scenario-run/seven-point-scripted-run.md]"""
 import argparse
 import dataclasses
+import json
 import sys
 import tempfile
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ import chat_store  # noqa: E402
 import console  # noqa: E402
 import db  # noqa: E402
 import metrics_from_db  # noqa: E402
+import redact  # noqa: E402
 import reconcile  # noqa: E402
 import replan  # noqa: E402
 import scheduler as sc  # noqa: E402
@@ -240,7 +242,9 @@ def main() -> int:
     ho = conn.execute("SELECT exception_id, severity_code, description FROM driver_exceptions WHERE shipment_id='SHP1015' AND exception_status='ESCALATED' ORDER BY rowid DESC LIMIT 1").fetchone()
     table(["shipment", "options found", "outcome", "hand-off", "severity"], [["SHP1015", len(l15.get("options") or []), "ESCALATED to operations, no slot invented", ho["exception_id"] if ho else "MISSING", ho["severity_code"] if ho else ""]])
     say("What the driver reads next (built from the records, in code):\n")
-    say("> " + status.reply(conn, d15.drv, d15.tid, d15.now).replace("\n", "\n> ") + "\n")
+    final_reply = status.reply(conn, d15.drv, d15.tid, d15.now)     # kept for the closing section, taken now: later steps add a safety report to this driver
+    final_rec = console.handoff_detail(conn, ho["exception_id"]) if ho else None
+    say("> " + final_reply.replace("\n", "\n> ") + "\n")
 
     # (6b) one hand-off per shipment and reason -----------------------------------------------------------------------------------
     h_start = len(OUT)
@@ -334,6 +338,16 @@ def main() -> int:
     say("## Edge cases from the supplied data (class guidance item 6)\n")
     edge_cases(edge_lines)
     OUT.extend(edge_lines)
+    say("## Ending: the one escalation, SHP1015 (reefer, no feasible slot)\n")
+    say("Everything above ends here. The reefer truck cannot reach before 18:30, the only reefer dock (D5) goes into maintenance at 18:00, so no slot is safe and none is invented. "
+        "Code writes this hand-off; a person takes the case.\n")
+    if final_rec:
+        rec = redact.redact_obj(final_rec.get("record") or {})
+        say("```json\n" + json.dumps(rec, indent=2, ensure_ascii=False, default=str) + "\n```\n")
+        say(f"Hand-off id {final_rec['handoff_id']}, severity {final_rec.get('severity', '')}. What the driver reads:\n")
+        say("> " + final_reply.replace("\n", "\n> ") + "\n")
+    else:
+        say("MISSING: no hand-off was written for SHP1015.\n")
     if a.edge_out:
         Path(a.edge_out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.edge_out).write_text("\n".join(edge_lines) + "\n")
