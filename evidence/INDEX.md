@@ -75,7 +75,6 @@ Narrative and severity ranking: `audit/findings.md`. Evidence is kept as text (q
 | evidence/screenshots/fleet-detail.jpg | mismatch filter, SHP1012: 111.1 km out, arrives 12:58 by position vs 11:10 declared, LOW | evidence/fleet-map/01-on-time-but-90-km-away.md |
 | evidence/screenshots/driver-tracking.jpg | driver chat: the tracking sentence relayed after "I am arriving on time" | evidence/fleet-map/02-tracking-replies.md |
 | evidence/screenshots/driver-login-code-toast.jpg | driver sign-in on the demo: the code is shown on screen because there is no real SMS | evidence/06-scenario-run/05-live-site-driver-login.md |
- Their evidence is the stored text output named in each case note.
 
 ## Design
 | file | shows |
