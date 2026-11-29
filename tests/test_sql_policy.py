@@ -12,6 +12,7 @@ SPLICE_OK = (r"','\.join\('\?' \* len\([\w\.]+\)\)", r"(?:sc\.)?ACTIVE_IN", r"BU
 NAMES_OK = {"hs", "scope", "q"}                       # fragments assigned from constant strings in claims.py and status.py (reviewed)
 REVIEWED = {("db.py", "text"), ("db.py", "stmt"), ("db.py", "seed.read_text()"),   # the committed migration and seed files, never user input
             ("scripts/audit_bad_data.py", "q"),
+            ("scripts/build_audit_doc.py", "stmt"),   # reviewed: runs the committed evidence/01-data-audit/*.sql files read-only, never user input
             ("cms.py", "_COUNT[n]"), ("cms.py", "_ROWS[table]"), ("cms.py", "_GET[table]"), ("cms.py", "_UPD[table, column]"), ("cms.py", "_B_SQL[label]")}   # cms.py: statements built from fixed lists at import, looked up only by an allow-listed key       # a dict of constant queries
 SQL_FILES = sorted(list(ROOT.glob("*.py")) + list((ROOT / "scripts").glob("*.py")) + list((ROOT / "evals").glob("*.py")))
 

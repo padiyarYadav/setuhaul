@@ -8,3 +8,7 @@ graphify-out/
 *.zip
 SetuHaul_Data_Package/
 data/*.lock
+deploy/setuhaul.pem
+
+*.pem
+*.key

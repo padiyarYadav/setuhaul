@@ -86,5 +86,7 @@ def test_n_parallel_chat_requests_for_one_slot_one_winner_no_server_errors(api_c
     assert len(live) == 1, ([r[0] for r in live], target, {k: v for k, v in list(results.items())[:3]})                                                           # exactly one winner on the contested slot
     winners = {body["hold"]["shipment_id"] for _, body in results.values() if body["hold"] and body["hold"]["dock"] == target[0] and body["hold"]["start"] == target[1][11:16]}
     assert winners == {live[0][0]}, (live[0][0], target, results[live[0][0]][1].get('hold'), results[live[0][0]][1].get('options'), [tuple(r) for r in c.execute("SELECT hold_id, hold_status, created_at, hold_expires_at FROM slot_holds WHERE shipment_id=?", (live[0][0],))], [tuple(r) for r in c.execute("SELECT shipment_id FROM chat_threads WHERE driver_id=?", (drivers[live[0][0]],))])                                                                          # and the screen state agrees: only the winner is shown a hold on it
-    assert c.execute("SELECT count(*) FROM (SELECT slot_id FROM slot_holds WHERE hold_status='HELD' GROUP BY slot_id HAVING count(*)>1)").fetchone()[0] == 0
+    doubles = c.execute("SELECT count(*) FROM (SELECT slot_id FROM slot_holds WHERE hold_status='HELD' GROUP BY slot_id HAVING count(*)>1)").fetchone()[0]
+    assert doubles == 0
+    print(f"RACE-SUMMARY requests={len(racers)} winners={len(live)} double_bookings={doubles} server_errors={sum(1 for code, _ in results.values() if code >= 500)}")   # read by scripts/integrity_report.py (run with -s)
     c.close()
