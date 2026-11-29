@@ -1,16 +1,15 @@
 # Portal answers (paste these)
 
-> **TODO BEFORE SUBMITTING (2 items, search this file for "TODO"):**
-> 1. **TODO: ADD YOUR FULL NAME** (the Name line below).
-> 2. **TODO: PASTE THE SCENARIO VIDEO LINK** (item 4 below).
-> Also: the repo must be PUBLIC (or share a Drive copy) for the links below to open.
+**FULL NAME: TODO** (YADI FILLS THIS IN; the Name line below)
+
+> Before submitting: the repo must be PUBLIC (or share a Drive copy) for the links below to open.
 
 Links point at `main`: they work once the repo is public and this branch is merged.
 Repo: https://github.com/padiyarYadav/setuhaul
 
-**Name:** **TODO: ADD YOUR FULL NAME HERE**
+**Name:** FULL NAME: TODO
 
-**Repo link:** https://github.com/padiyarYadav/setuhaul (must be public, or share a Google Drive copy; see TODO list in the PR)
+**Repo link:** https://github.com/padiyarYadav/setuhaul (must be public, or share a Google Drive copy)
 
 **Live demo link:** https://54-79-94-55.sslip.io/app
 
@@ -24,10 +23,11 @@ How we order competing requests: the database transaction is the only arbiter, s
 
 **3. How to run it (one command):** `./run_local.sh` then open http://localhost:8000/app (README: https://github.com/padiyarYadav/setuhaul/blob/main/README.md). Library versions are in the README and `requirements.txt`.
 
-**4. Scenario video:** **TODO: PASTE THE VIDEO LINK HERE**. Script and transcript: https://github.com/padiyarYadav/setuhaul/blob/main/evidence/scenario/seven-point-run-ending-in-escalation.md (regenerate with `python scripts/scenario_run.py`).
-Case that escalates: shipment SHP1015, a refrigerated load. The truck can only arrive at 18:30, the only reefer dock (D5) goes into maintenance at 18:00 and the other docks are the wrong type, so no safe slot exists. The assistant invents none; code writes a hand-off (reason NO_FEASIBLE_SLOT, ETA with source and confidence, priority, load type, latest finish, options tried, suggested next step) and the driver is told a person will follow up.
+**4. Scenario run (script and transcript):** https://github.com/padiyarYadav/setuhaul/blob/main/evidence/scenario/seven-point-run-ending-in-escalation.md
+Script and transcript in the repo; a live walkthrough is available on a call. Regenerate the transcript with `python scripts/scenario_run.py` (no model calls).
+Case that escalates: shipment SHP1015, a refrigerated load. The only reefer dock (D5) goes into maintenance at 18:00 and the truck cannot arrive before 18:30, so no safe slot exists. The assistant invents none; code writes a hand-off (reason NO_FEASIBLE_SLOT, ETA with source and confidence, priority, load type, latest finish, options tried, suggested next step) and the driver is told a person will follow up.
 
-**5. Integrity test:** https://github.com/padiyarYadav/setuhaul/blob/main/tests/test_integrity.py and https://github.com/padiyarYadav/setuhaul/blob/main/tests/test_concurrency_http.py. Result (https://github.com/padiyarYadav/setuhaul/blob/main/evidence/integrity/03-integrity-report.md): 60 races, 480 requests sent (8 drivers per race through the real chat route), 60 holds granted (one per race), 0 double bookings, 0 server errors, 30 repeats; plus a capacity-layer suite (10 drivers on one slot, duplicates, spillover, hold racing expiry) 8 passed. With the protections removed the same race double-books 15 of 15 times (https://github.com/padiyarYadav/setuhaul/blob/main/evidence/02-integrity/01-mutation-check.md).
+**5. Integrity test:** https://github.com/padiyarYadav/setuhaul/blob/main/tests/test_integrity.py and https://github.com/padiyarYadav/setuhaul/blob/main/tests/test_concurrency_http.py. Result (https://github.com/padiyarYadav/setuhaul/blob/main/evidence/integrity/03-integrity-report.md): 480 requests (8 drivers x 60 races, through the real chat route), 60 slots granted (one hold per race), 0 double bookings, 0 server errors, 30 repeats; plus a capacity-layer suite (10 drivers on one slot, duplicates, spillover, hold racing expiry) 8 passed. With the protections removed the same race double-books 15 of 15 times (https://github.com/padiyarYadav/setuhaul/blob/main/evidence/02-integrity/01-mutation-check.md).
 
 **6. Client readout:** https://github.com/padiyarYadav/setuhaul/blob/main/docs/client-readout.md
 

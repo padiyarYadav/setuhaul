@@ -10,6 +10,19 @@ Words are scripted, decisions are code. Zero model calls, zero cost.
 | Tyre burst, the repair takes 40 minutes.        | ASK: Is the repair time the total delay to your arrival, or will you need extra driving time after it is fixed? (no ETA invented) |
 | About 90 minutes late in total, finish by 9 pm. | ETA 12:59 = max(plan 09:45, now 10:16) + 90 min; confidence LOW; latest finish 21:00                                              |
 
+**Chat transcript, point 1** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)
+
+SHP1012 / DRV012 (conversation THR002):
+
+1. [09:29] **DRIVER:** Tyre repaired. I can reach 11:10. I need to leave the warehouse before 1:30 for another pickup. (from the supplied history)
+2. [09:29] **ASSISTANT:** Understood. Should 1:30 PM be treated as the latest gate-out time or the latest unloading start time? (from the supplied history)
+3. [10:15] **DRIVER:** I'm running late.
+4. [10:15] **ASSISTANT:** About how many minutes late will you be in total, or what time do you expect to reach the gate?
+5. [10:15] **DRIVER:** Tyre burst, the repair takes 40 minutes.
+6. [10:15] **ASSISTANT:** Is the repair time the total delay to your arrival, or will you need extra driving time after it is fixed?
+7. [10:16] **DRIVER:** About 90 minutes late in total. I must finish unloading by 9 pm.
+8. [10:16] **ASSISTANT:** Noted: you should reach the gate about 12:59 (confidence LOW) and must finish by 21:00. Shall I look for a later slot?
+
 ## 2. Later options, compared
 
 | # | dock | start | end   | wait after ETA (min) |
@@ -19,6 +32,13 @@ Words are scripted, decisions are code. Zero model calls, zero cost.
 | 3 | D3   | 14:00 | 15:00 | 61                   |
 
 Suggestions only: nothing is reserved by showing them.
+
+**Chat transcript, point 2** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)
+
+SHP1012 / DRV012 (conversation THR002):
+
+9. [10:16] **DRIVER:** What can I get?
+10. [10:16] **ASSISTANT:** Here are your later options. 1. Dock D1 14:00-15:00; 2. Dock D2 14:00-15:00; 3. Dock D3 14:00-15:00. Say the number you want; nothing is held until you do.
 
 ## 3. Several requests on one facility, 4. Two drivers compete for the same capacity
 
@@ -44,6 +64,36 @@ Same slot offered as option 1 to more than one driver at once: none. All of them
 
 Slots with more than one HELD driver: 0 (must be 0)
 
+**Chat transcript, points 3 and 4 (the three drivers)** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)
+
+SHP1012 / DRV012 (conversation THR002):
+
+11. [10:16] **DRIVER:** options please
+12. [10:16] **ASSISTANT:** Here are your later options. 1. Dock D2 14:00-15:00; 2. Dock D3 14:00-15:00; 3. Dock D4 14:00-15:00. Say the number you want.
+13. [10:17] **DRIVER:** Option 1
+14. [10:17] **ASSISTANT:** Held for you: Dock D2 14:00-15:00. Say yes to confirm; the warehouse still has to approve it.
+
+SHP1006 / DRV006 (conversation THR009):
+
+1. [09:35] **DRIVER:** Traffic after Shahpura. Reaching around 11:20. Any slot after 12? (from the supplied history)
+2. [10:15] **DRIVER:** About an hour late, finish by 9 pm.
+3. [10:15] **ASSISTANT:** Noted: you should reach the gate about 12:48 and must finish by 21:00. Shall I look for a later slot?
+4. [10:15] **DRIVER:** options please
+5. [10:15] **ASSISTANT:** Here are your later options. 1. Dock D1 14:00-15:00; 2. Dock D2 14:00-15:00; 3. Dock D3 14:00-15:00. Say the number you want.
+6. [10:16] **DRIVER:** Option 1
+7. [10:16] **ASSISTANT:** Held for you: Dock D1 14:00-15:00. Say yes to confirm; the warehouse still has to approve it.
+
+SHP1013 / DRV013 (conversation THR003):
+
+1. [09:19] **DRIVER:** I am late by one hour. (from the supplied history)
+2. [09:19] **ASSISTANT:** Does one hour mean your new arrival time is 11:00 AM, or that the delay may continue for another hour? (from the supplied history)
+3. [10:15] **DRIVER:** 40 minutes late, finish by 9 pm.
+4. [10:15] **ASSISTANT:** Noted: you should reach the gate about 10:55 and must finish by 21:00. Shall I look for a later slot?
+5. [10:15] **DRIVER:** options please
+6. [10:15] **ASSISTANT:** Here are your later options. 1. Dock D2 12:00-13:00; 2. Dock D1 13:00-14:00; 3. Dock D2 13:00-14:00. Say the number you want.
+7. [10:16] **DRIVER:** Option 1
+8. [10:16] **ASSISTANT:** Held for you: Dock D2 12:00-13:00. Say yes to confirm; the warehouse still has to approve it.
+
 ## 5. An option changes or disappears, and the driver is told
 
 Event: the dock of the held slot (D2 14:00-15:00) breaks down while the driver decides.
@@ -52,15 +102,30 @@ Event: the dock of the held slot (D2 14:00-15:00) breaks down while the driver d
 |-----------------|---------|-----------------------------------------------------------------------------------------------|-------------|
 | Yes, confirm it | REFUSED | option changed: BREAKDOWN on DOCK-JAI-D2 2026-08-04T14:00:00+05:30..2026-08-04T15:00:00+05:30 | 3           |
 
+**Chat transcript, point 5** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)
+
+SHP1012 / DRV012 (conversation THR002):
+
+15. [10:19] **DRIVER:** Yes, confirm it
+16. [10:19] **ASSISTANT:** That option changed: option changed: BREAKDOWN on DOCK-JAI-D2 2026-08-04T14:00:00+05:30..2026-08-04T15:00:00+05:30. New options: 1. Dock D3 14:00-15:00; 2. Dock D4 14:00-15:00; 3. Dock D1 15:00-16:00
+
 ## 6. An escalation: reefer SHP1015, no feasible slot
 
 | shipment | options found | outcome                                   | hand-off       | severity |
 |----------|---------------|-------------------------------------------|----------------|----------|
-| SHP1015  | 0             | ESCALATED to operations, no slot invented | EXC-1db65fa185 | HIGH     |
+| SHP1015  | 0             | ESCALATED to operations, no slot invented | EXC-0fa43895c7 | HIGH     |
 
 What the driver reads next (built from the records, in code):
 
 > Your appointment (Dock D5, 17:00 to 18:00) is confirmed. The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA. Your case is with the operations team (no safe slot was available for you). A person will follow up. No slot is promised until they do. Your ETA on file is 18:30 (driver declared, low confidence).
+
+**Chat transcript, point 6 (the escalation)** (the driver's words are scripted; the assistant's wording is built in code from the tool results, no model)
+
+SHP1015 / DRV015 (conversation THR-f29d308cd0):
+
+1. [10:15] **DRIVER:** My reefer unit failed. I'll reach by 6:30 pm and must finish by 9 pm.
+2. [10:15] **ASSISTANT:** Noted: you should reach the gate about 18:30 and must finish by 21:00. Let me check the docks.
+3. [10:15] **ASSISTANT:** Your appointment (Dock D5, 17:00 to 18:00) is confirmed. The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA. Your case is with the operations team (no safe slot was available for you). A person will follow up. No slot is promised until they do. Your ETA on file is 18:30 (driver declared, low confidence).
 
 ## 6b. One hand-off per shipment and reason
 
@@ -68,8 +133,8 @@ The same driver reports the same problem again (same conversation, then a NEW co
 
 | reason           | open hand-offs for SHP1015 | hand-off id    | severity |
 |------------------|----------------------------|----------------|----------|
-| NO_FEASIBLE_SLOT | 1                          | EXC-1db65fa185 | HIGH     |
-| SAFETY           | 1                          | EXC-5069084f49 | CRITICAL |
+| NO_FEASIBLE_SLOT | 1                          | EXC-0fa43895c7 | HIGH     |
+| SAFETY           | 1                          | EXC-86885aaf20 | CRITICAL |
 
 The no-slot case was reported 3 times (twice in one conversation, once in a new one): still ONE open hand-off, refreshed 2 time(s) with the newest summary; the safety report is a NEW reason, so it is a second case with its own CRITICAL severity. The first summary is kept in the record.
 
@@ -83,6 +148,8 @@ The no-slot case was reported 3 times (twice in one conversation, once in a new 
 | SHP1020  | held option 1 (D1 20:00) | CONFIRMED_PENDING   | wait 70 min after ETA |
 
 ## 7. A facility replan: an early, a late and an unloading truck, the priority score against first come first served
+
+Point 7 is a facility-level proposal, not a conversation, so there is no chat transcript: the tables below are its full output.
 
 Facility FAC-JAI-01 at 10:15 on the supplied snapshot. Objective: less waiting for the trucks that matter most, fewer missed appointments, fewer changes to promised schedules. A PROPOSAL: it reads structured data, writes nothing, and every change would still go through the hold, request and warehouse-confirm path.
 
@@ -142,18 +209,18 @@ Reading it honestly: of the 5 placed trucks with a score of 200 or more (an arbi
 
 | rule             | appointment | action                       | reason code       | problem                                                      | proposed replacement (pending, needs approval) |
 |------------------|-------------|------------------------------|-------------------|--------------------------------------------------------------|------------------------------------------------|
-| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-6c791492d72c Dock D2, 11:00 to 12:00   |
+| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-3a68556e83da Dock D2, 11:00 to 12:00   |
 
 | appointment          | shipment | status               | current | slot           | priority | reason on record                                     |
 |----------------------|----------|----------------------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-6c791492d72c | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-3a68556e83da | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CONFIRMED            | 1       | D3 09:00-10:00 | HIGH     |                                                      |
 | APT1013A             | SHP1013  | CANCELLED            | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED             | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
 
 | appointment          | shipment | status    | current | slot           | priority | reason on record                                     |
 |----------------------|----------|-----------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-6c791492d72c | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-3a68556e83da | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CANCELLED | 0       | D3 09:00-10:00 | HIGH     | RESCHEDULED                                          |
 | APT1013A             | SHP1013  | CANCELLED | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED  | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
@@ -196,7 +263,7 @@ Driver notice to DRV014: Your request for Dock D1, 11:00 to 12:00 was rejected: 
 
 | rule             | appointment | action                       | reason code       | problem                                                      | proposed replacement (pending, needs approval) |
 |------------------|-------------|------------------------------|-------------------|--------------------------------------------------------------|------------------------------------------------|
-| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-6c791492d72c Dock D2, 11:00 to 12:00   |
+| c_flag_confirmed | APT1005     | FLAGGED_REPLACEMENT_PROPOSED | DOCK_WEIGHT_LIMIT | Dock D3, 09:00 to 10:00: the load is above that dock's weigh | APT-HLD-3a68556e83da Dock D2, 11:00 to 12:00   |
 
 What the warehouse sees in its request list: SHP1005 Dock D2, 11:00 to 12:00 (replaces existing booking, flagged: PROPOSED CHANGE APT1005: the load is above that dock's weigh)
 
@@ -204,20 +271,20 @@ What the warehouse sees in its request list: SHP1005 Dock D2, 11:00 to 12:00 (re
 
 | appointment          | shipment | status               | current | slot           | priority | reason on record                                     |
 |----------------------|----------|----------------------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-6c791492d72c | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-3a68556e83da | SHP1005  | PENDING_CONFIRMATION | 0       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CONFIRMED            | 1       | D3 09:00-10:00 | HIGH     |                                                      |
 | APT1013A             | SHP1013  | CANCELLED            | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED             | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
 
 Running the sweep again does nothing: 0 action(s) (idempotent).
 
-The warehouse approves the proposal (APT-HLD-6c791492d72c): ok=True. Only now does APT1005 give way:
+The warehouse approves the proposal (APT-HLD-3a68556e83da): ok=True. Only now does APT1005 give way:
 
 **AFTER THE WAREHOUSE APPROVES**
 
 | appointment          | shipment | status    | current | slot           | priority | reason on record                                     |
 |----------------------|----------|-----------|---------|----------------|----------|------------------------------------------------------|
-| APT-HLD-6c791492d72c | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
+| APT-HLD-3a68556e83da | SHP1005  | CONFIRMED | 1       | D2 11:00-12:00 | HIGH     |                                                      |
 | APT1005              | SHP1005  | CANCELLED | 0       | D3 09:00-10:00 | HIGH     | RESCHEDULED                                          |
 | APT1013A             | SHP1013  | CANCELLED | 0       | D2 11:00-12:00 | NORMAL   | PENDING_EXPIRED                                      |
 | APT1014A             | SHP1014  | REJECTED  | 0       | D1 11:00-12:00 | CRITICAL | SYSTEM_REJECTED_DOCK_WEIGHT_LIMIT: load 21000 kg exc |
@@ -244,7 +311,7 @@ Everything above ends here. The reefer truck cannot reach before 18:30, the only
     "source": "DRIVER_DECLARED",
     "time": "2026-08-04T18:30:00+05:30"
   },
-  "handoff_id": "EXC-1db65fa185",
+  "handoff_id": "EXC-0fa43895c7",
   "holds_tried": [],
   "latest_finish": "2026-08-04T21:00:00+05:30",
   "load_type": "temperature-controlled",
@@ -254,19 +321,19 @@ Everything above ends here. The reefer truck cannot reach before 18:30, the only
   "shipment_id": "SHP1015",
   "suggested_next_step": "Warehouse planner: find or approve a manual slot (including any after-hours approval) and call the driver.",
   "summary": "[driver-reported text, untrusted] No feasible slot for shipment SHP1015 with ETA 18:30 (reasons: DOCK_TYPE_MISMATCH x62, TOO_EARLY x8, SLOT_BLOCKED x7, SLOT_TAKEN x2).",
-  "thread_id": "THR-0539ec1270"
+  "thread_id": "THR-f29d308cd0"
 }
 ```
 
-Hand-off id EXC-1db65fa185, severity HIGH. What the driver reads:
+Hand-off id EXC-0fa43895c7, severity HIGH. What the driver reads:
 
 > Your appointment (Dock D5, 17:00 to 18:00) is confirmed. The current slot (Dock D5, 17:00 to 18:00) may not work: the truck cannot reach the dock in time for that slot at the current ETA. Your case is with the operations team (no safe slot was available for you). A person will follow up. No slot is promised until they do. Your ETA on file is 18:30 (driver declared, low confidence).
 
-**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), no options shown, no holds tried, next step for the warehouse planner.
+**On the live site.** Ops hand-off for SHP1015 on the live site: reason NO_FEASIBLE_SLOT, ETA 18:30 (driver-declared, low confidence), priority HIGH, load type temperature-controlled, latest finish 21:00, appointment APT1015A on SLOT-JAI-066, no options shown, no holds tried, next step for the warehouse planner.
 
 ![Ops hand-offs list and the top of the SHP1015 hand-off record](../screenshots/02-shp1015-handoff-record-top.jpg)
 
 ![The rest of the SHP1015 hand-off record: holds tried, options shown, reason code, suggested next step](../screenshots/03-shp1015-handoff-record-bottom.jpg)
 
-Note: the seed itself already contains an older row for SHP1015 (EXC005, reason shown as OTHER, the second row in the list). It has no hand-off record, so the console shows no record for it; the first row is the complete record written by the code.
+Note: the seeded row EXC005 for the same shipment exists in the supplied data (reason shown as OTHER, the second row in the list) and carries no hand-off record, so the console shows none for it; the first row is the complete record written by the code.
 
