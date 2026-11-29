@@ -12,3 +12,4 @@ deploy/setuhaul.pem
 
 *.pem
 *.key
+.gitnexus/
