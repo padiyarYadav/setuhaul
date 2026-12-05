@@ -141,3 +141,21 @@ def mark_notices_read(conn, ids: list[str]) -> None:
         return
     with db.immediate(conn):
         conn.execute(f"UPDATE chat_messages SET parsed_intent='NOTICE_READ' WHERE parsed_intent='NOTICE' AND chat_message_id IN ({','.join('?' * len(ids))})", ids)
+
+
+def screen_notices(conn, driver_id: str) -> list[dict]:
+    """Unread notices for the driver SCREEN (polled). Same rows the chat turn reads; nothing is marked read here (the screen acknowledges after it has drawn them)."""
+    return unread_notices(conn, driver_id)
+
+
+def ack_notices(conn, driver_id: str, ids: list[str]) -> int:
+    """Mark notices read, only if they belong to this driver's threads (an id that is not theirs changes nothing)."""
+    ids = [i for i in ids if isinstance(i, str)][:20]
+    if not ids:
+        return 0
+    n = 0
+    with db.immediate(conn):
+        for i in ids:   # one constant statement per id (at most 20): no SQL is built from input
+            n += conn.execute("UPDATE chat_messages SET parsed_intent='NOTICE_READ' WHERE parsed_intent='NOTICE' AND chat_message_id=? "
+                              "AND thread_id IN (SELECT thread_id FROM chat_threads WHERE driver_id=?)", (i, driver_id)).rowcount
+    return n

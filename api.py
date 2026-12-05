@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import auth
+import chat_store
 import clock
 import cms
 import config
@@ -363,9 +364,22 @@ def driver_position(body: PositionIn, p: auth.Principal = Depends(current_sessio
 
 @app.get("/driver/state")
 def driver_state(p: auth.Principal = Depends(current_session)):
-    """What the driver screen polls (about every 15 s): the live hold, the request waiting for the warehouse, or the confirmed slot. Read from the database for the token's driver only;
+    """What the driver screen polls (every 2 s; it also carries the unread notices): the live hold, the request waiting for the warehouse, or the confirmed slot. Read from the database for the token's driver only;
     no model, no side effects, nothing is marked read."""
-    return {"hold": _conn_call(ui_state.hold_state, p.subject, clock.now())}
+    return {"hold": _conn_call(ui_state.hold_state, p.subject, clock.now()),
+            "notices": _conn_call(lambda c: chat_store.screen_notices(c, p.subject))}
+
+
+class AckIn(BaseModel):
+    ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+@app.post("/driver/notices/ack")
+def driver_notices_ack(body: AckIn, p: auth.Principal = Depends(current_session)):
+    """The screen has drawn these notices: mark them read (only the token's own driver's notices can be marked)."""
+    if p.role != "driver":
+        raise HTTPException(status_code=403, detail="drivers only")
+    return {"acked": _conn_call(lambda c: chat_store.ack_notices(c, p.subject, body.ids))}
 
 
 @app.post("/chat")

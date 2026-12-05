@@ -336,7 +336,7 @@ def test_driver_state_endpoint_is_driver_only_and_returns_the_hold(client):
     assert client.get("/driver/state").status_code == 401
     assert client.get("/driver/state", headers=role("ops")).status_code == 403
     r = client.get("/driver/state", headers=drv("DRV012"))
-    assert r.status_code == 200 and r.json() == {"hold": None}
+    assert r.status_code == 200 and r.json() == {"hold": None, "notices": []}
 
 
 def test_driver_state_is_per_driver(client):
@@ -349,7 +349,7 @@ def test_driver_state_is_per_driver(client):
     mine = client.get("/driver/state", headers=drv("DRV012"))
     assert mine.status_code == 200 and mine.json()["hold"] and mine.json()["hold"]["state"] == "HELD"
     other = client.get("/driver/state", headers=drv("DRV001"))
-    assert other.status_code in (200, 403) and (other.status_code == 403 or other.json() == {"hold": None})
+    assert other.status_code in (200, 403) and (other.status_code == 403 or other.json() == {"hold": None, "notices": []})
 
 
 def test_declare_eta_replay_writes_one_position_row(conn):
@@ -663,3 +663,28 @@ def test_a_blocked_lookup_leaves_the_reply_alone(conn):
     fake = FakeLLM([AssistantTurn(tool_calls=(_tc("declare_eta", shipment_id="SHP1012", repair_minutes=60),)), AssistantTurn(text="How late will you be in total?")])
     out = service.handle_chat(conn, fake, "DRV012", "the repair takes about an hour", NOW, "bl-1")
     assert "shown below" not in out["reply"] and "No slot is available" not in out["reply"]
+
+
+def test_notice_reaches_the_screen_on_the_next_poll_and_only_for_its_driver(client):
+    import chat_store
+    c = db.connect()
+    chat_store.notify(c, "DRV012", "The warehouse could not accept your request for Dock D2, 12:00 to 13:00.", NOW, "WAREHOUSE")
+    c.close()
+    mine = client.get("/driver/state", headers=drv("DRV012")).json()["notices"]
+    assert len(mine) == 1 and mine[0]["sender"] == "WAREHOUSE" and "could not accept" in mine[0]["text"]
+    other = client.get("/driver/state", headers=drv("DRV001"))
+    assert other.status_code in (200, 403) and (other.status_code == 403 or other.json()["notices"] == [])
+
+
+def test_notice_ack_marks_read_only_for_the_owner(client):
+    import chat_store
+    c = db.connect()
+    chat_store.notify(c, "DRV012", "Operations: please call the gate.", NOW, "OPERATIONS")
+    c.close()
+    nid = client.get("/driver/state", headers=drv("DRV012")).json()["notices"][0]["id"]
+    stolen = client.post("/driver/notices/ack", json={"ids": [nid]}, headers=drv("DRV001"))
+    assert stolen.status_code in (200, 403) and (stolen.status_code == 403 or stolen.json()["acked"] == 0)
+    assert len(client.get("/driver/state", headers=drv("DRV012")).json()["notices"]) == 1   # still unread
+    assert client.post("/driver/notices/ack", json={"ids": [nid]}, headers=drv("DRV012")).json()["acked"] == 1
+    assert client.get("/driver/state", headers=drv("DRV012")).json()["notices"] == []
+    assert client.post("/driver/notices/ack", json={"ids": [nid]}, headers=role("ops")).status_code == 403
