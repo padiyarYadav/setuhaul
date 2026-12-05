@@ -201,7 +201,7 @@ function showChat() {
       if (r.status === 403) { clearTimers(); return; }      // the trip ended or the role changed: stop asking (a 401 already signs out in api())
       if (r.status !== 200 || sending) return;
       var fresh = (r.body.notices || []).filter(function (n) { return !shownNotices[n.id]; });
-      fresh.forEach(function (n) { shownNotices[n.id] = true; bubble("bot", (n.sender === "WAREHOUSE" ? "Warehouse: " : n.sender === "OPERATIONS" ? "Operations: " : "") + n.text); });
+      fresh.forEach(function (n) { shownNotices[n.id] = true; bubble("bot", n.text);   /* the server text already names the sender ("Operations: ...", "The warehouse has ...") */ });
       if (fresh.length) api("POST", "/driver/notices/ack", { ids: fresh.map(function (n) { return n.id; }) }).catch(function () { /* shown already; the id guard stops a repeat */ });
       var now = r.body.hold || null;
       if (holdKey(now) === holdKey(hold)) { if (now && hold) { hold = now; drawStrip(); } return; }
