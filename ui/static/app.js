@@ -1,7 +1,7 @@
 "use strict";
 // SetuHaul Exceptions UI. Plain JS, no build. All server and driver text is inserted with textContent / text nodes, never as HTML.
 var FOOT = "Assistant suggestions are not bookings. Capacity is decided by the system and the warehouse.";
-var S = { token: null, role: null, timers: [] };
+var S = { token: null, role: null, timers: [], next: [] };
 
 // The page policy forbids inline style attributes, so the few spacing tweaks are named classes in styles.css.
 var STY = { "flex:1": "flex1", "gap:2px": "gap2", "margin:0": "m0", "background:var(--pc);color:var(--opc)": "pcbg", "flex-wrap:wrap": "wrap",
@@ -25,9 +25,11 @@ function add(el, c) {
   if (Array.isArray(c)) c.forEach(function (x) { add(el, x); });
   else el.appendChild(c.nodeType ? c : document.createTextNode(String(c)));
 }
-function mount(node) { clearTimers(); var a = document.getElementById("app"); a.textContent = ""; a.appendChild(node); }
+// Timers started while a screen is being BUILT (every(...)) are held in S.next and adopted by the mount() that shows that screen; mount() clears only the previous screen's timers.
+// (Before this, mount() cleared the new screen's own timers too, so no screen ever polled.)
+function mount(node) { clearTimers(); S.timers = S.next; S.next = []; var a = document.getElementById("app"); a.textContent = ""; a.appendChild(node); }
 function clearTimers() { S.timers.forEach(clearInterval); S.timers = []; }
-function every(ms, fn) { S.timers.push(setInterval(fn, ms)); }
+function every(ms, fn) { S.next.push(setInterval(fn, ms)); }
 function hhmm(iso) { return iso ? String(iso).slice(11, 16) : ""; }
 function nowIst() { return new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST"; }
 function uuid() { return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2); }
